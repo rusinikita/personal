@@ -41,50 +41,29 @@ CREATE TABLE IF NOT EXISTS achievements (
     id                    BIGSERIAL PRIMARY KEY,
     user_id               BIGINT NOT NULL,
     name                  VARCHAR(255) NOT NULL,
-    achievement_type      VARCHAR(25) NOT NULL,            -- 'money_saving', 'money_spend', 'exercise_max_weight', 'exercise_total_volume', 'activity_occurrence_count', 'activity_streak_count', 'manual'
-    exercise_id           BIGINT REFERENCES exercises(id), -- exercise_max_weight|exercise_total_volume only
-    activity_id           BIGINT REFERENCES activities(id), -- activity_occurrence_count|activity_streak_count only
+    achievement_type      VARCHAR(25) NOT NULL,            -- validated in action/achievements, see achievements-spec.md
+    exercise_id           BIGINT REFERENCES exercises(id), -- exercise_max_weight|exercise_reps_at_weight|exercise_total_volume only
+    activity_id           BIGINT REFERENCES activities(id), -- activity_occurrence_count|activity_streak_count|step_execution_count only
+    step_id               BIGINT REFERENCES steps(id),     -- step_execution_count only
     target_value          DECIMAL(12,2) NOT NULL,
     current_value         DECIMAL(12,2) NOT NULL DEFAULT 0, -- cached for every achievement_type — see achievements-spec.md Best Practices for who writes it and when
     details               JSONB NOT NULL DEFAULT '{}',     -- remaining type-specific scalars, shape varies by achievement_type — see achievements-spec.md Best Practices:
                                                             --   money_spend: {"category": "food/cafe"}
                                                             --   money_saving: {"baseline_balance_eur": 1234.56}
                                                             --   exercise_max_weight / exercise_total_volume: {"unit"?: "kg"}
-                                                            --   activity_occurrence_count / activity_streak_count: {"unit"?: "sessions"}
+                                                            --   exercise_reps_at_weight: {"weight_kg": 80, "unit"?: "reps"}
+                                                            --   activity_occurrence_count / activity_streak_count / step_execution_count: {"unit"?: "sessions"}
                                                             --   manual: {"unit"?: "books"}
     starts_at             TIMESTAMPTZ NOT NULL,
     ends_at               TIMESTAMPTZ,                     -- nullable — null means no deadline
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(), -- bumped by create_achievement (insert) and every UpdateAchievement call (update_achievement, log_achievement_progress, refresh_achievements)
 
-    CONSTRAINT check_achievement_type CHECK (achievement_type IN (
-        'money_saving', 'money_spend', 'exercise_max_weight', 'exercise_total_volume',
-        'activity_occurrence_count', 'activity_streak_count', 'manual'
-    )),
-    CONSTRAINT check_spend_category CHECK (
-        (achievement_type = 'money_spend' AND details ? 'category' AND details->>'category' <> '')
-        OR (achievement_type <> 'money_spend' AND NOT (details ? 'category'))
-    ),
-    CONSTRAINT check_saving_baseline CHECK (
-        (achievement_type = 'money_saving' AND details ? 'baseline_balance_eur')
-        OR (achievement_type <> 'money_saving' AND NOT (details ? 'baseline_balance_eur'))
-    ),
-    CONSTRAINT check_exercise_link CHECK (
-        (achievement_type IN ('exercise_max_weight', 'exercise_total_volume') AND exercise_id IS NOT NULL)
-        OR (achievement_type NOT IN ('exercise_max_weight', 'exercise_total_volume') AND exercise_id IS NULL)
-    ),
-    CONSTRAINT check_activity_link CHECK (
-        (achievement_type IN ('activity_occurrence_count', 'activity_streak_count') AND activity_id IS NOT NULL)
-        OR (achievement_type NOT IN ('activity_occurrence_count', 'activity_streak_count') AND activity_id IS NULL)
-    ),
-    CONSTRAINT check_unit_scope CHECK (
-        NOT (details ? 'unit') OR achievement_type IN (
-            'exercise_max_weight', 'exercise_total_volume', 'activity_occurrence_count', 'activity_streak_count', 'manual'
-        )
-    ),
     CONSTRAINT check_target_value CHECK (target_value > 0),
     CONSTRAINT check_achievement_period CHECK (ends_at IS NULL OR ends_at > starts_at)
 );
 
 CREATE INDEX IF NOT EXISTS idx_achievements_user_period ON achievements(user_id, starts_at, ends_at);
 CREATE INDEX IF NOT EXISTS idx_achievements_user_type   ON achievements(user_id, achievement_type);
+
+ALTER TABLE achievements ADD COLUMN IF NOT EXISTS step_id BIGINT REFERENCES steps(id);

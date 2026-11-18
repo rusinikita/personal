@@ -71,7 +71,7 @@ func activityStreak(ctx context.Context, db gateways.DB, userID int64, activityI
 	return float64(streak), nil
 }
 
-// computeCurrentValue recomputes current_value for one of the six derived
+// computeCurrentValue recomputes current_value for one of the eight derived
 // achievement types (everything but manual) — the shared logic behind create_achievement's
 // initial snapshot and refresh_achievements' recompute (see achievements-spec.md's
 // "Refresh Achievements" sequence diagram). g must already have its per-type
@@ -111,6 +111,13 @@ func computeCurrentValue(ctx context.Context, db gateways.DB, userID int64, g do
 		}
 		return records.MaxWeight.WeightKg, nil
 
+	case domain.AchievementTypeExerciseRepsAtWeight:
+		reps, err := db.GetMaxRepsAtWeight(ctx, userID, *g.ExerciseID, *g.WeightKg)
+		if err != nil {
+			return 0, err
+		}
+		return float64(reps), nil
+
 	case domain.AchievementTypeExerciseTotalVolume:
 		return db.GetExerciseVolume(ctx, userID, *g.ExerciseID, g.StartsAt)
 
@@ -123,6 +130,13 @@ func computeCurrentValue(ctx context.Context, db gateways.DB, userID int64, g do
 
 	case domain.AchievementTypeActivityStreakCount:
 		return activityStreak(ctx, db, userID, *g.ActivityID, now)
+
+	case domain.AchievementTypeStepExecutionCount:
+		count, err := db.CountProgress(ctx, domain.ProgressFilter{UserID: userID, ExecutedStepID: *g.StepID, From: g.StartsAt})
+		if err != nil {
+			return 0, err
+		}
+		return float64(count), nil
 
 	default:
 		return 0, fmt.Errorf("achievement_type %q has no derived progress to compute", g.AchievementType)

@@ -13,7 +13,7 @@ import (
 
 var RefreshAchievementsMCPDefinition = mcp.Tool{
 	Name: "refresh_achievements",
-	Description: "Recompute and persist current_value for the six derived achievement types (everything but manual) — " +
+	Description: "Recompute and persist current_value for the eight derived achievement types (everything but manual) — " +
 		"the same per-achievement_type calculation create_achievement uses for its initial snapshot, run again on demand. " +
 		"Omit achievement_id to refresh every active achievement owned by the user; provide it to refresh just that one achievement.",
 }

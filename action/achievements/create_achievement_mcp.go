@@ -14,9 +14,12 @@ import (
 
 var CreateAchievementMCPDefinition = mcp.Tool{
 	Name: "create_achievement",
-	Description: "Create a new achievement — one of seven types (money_saving, money_spend, exercise_max_weight, " +
-		"exercise_total_volume, activity_occurrence_count, activity_streak_count, manual), each with its own " +
-		"required fields. For the six non-manual types, also computes and stores an initial current_value " +
+	Description: "Create a new achievement — one of nine types (money_saving, money_spend, exercise_max_weight, " +
+		"exercise_reps_at_weight, exercise_total_volume, activity_occurrence_count, activity_streak_count, " +
+		"step_execution_count, manual), each with its own required fields. exercise_reps_at_weight: target_value " +
+		"is reps in one set at weight_kg or more (e.g. bench 80kg x 8 = target_value 8, weight_kg 80). " +
+		"step_execution_count: counts executions of a repeatable, active step (step_id) since starts_at. " +
+		"For the eight non-manual types, also computes and stores an initial current_value " +
 		"snapshot so the achievement isn't stuck at zero until the first refresh.",
 	Annotations: &mcp.ToolAnnotations{
 		DestructiveHint: util.Ptr(false),
@@ -30,9 +33,11 @@ type CreateAchievementInput struct {
 	AchievementType string     `json:"achievement_type"`
 	TargetValue     float64    `json:"target_value"`
 	Category        *string    `json:"category,omitempty"`    // required for money_spend, rejected otherwise
-	Unit            *string    `json:"unit,omitempty"`        // optional for exercise_max_weight|exercise_total_volume|activity_occurrence_count|activity_streak_count|manual, rejected otherwise
-	ExerciseID      *int64     `json:"exercise_id,omitempty"` // required for exercise_max_weight|exercise_total_volume
+	Unit            *string    `json:"unit,omitempty"`        // optional for every type but money_saving|money_spend
+	ExerciseID      *int64     `json:"exercise_id,omitempty"` // required for exercise_max_weight|exercise_reps_at_weight|exercise_total_volume
+	WeightKg        *float64   `json:"weight_kg,omitempty"`   // required for exercise_reps_at_weight: min weight of the counted set
 	ActivityID      *int64     `json:"activity_id,omitempty"` // required for activity_occurrence_count|activity_streak_count
+	StepID          *int64     `json:"step_id,omitempty"`     // required for step_execution_count: a repeatable, active step
 	StartsAt        *time.Time `json:"starts_at,omitempty"`   // defaults to now
 	EndsAt          *time.Time `json:"ends_at,omitempty"`     // omit for no deadline
 }
@@ -112,13 +117,46 @@ func CreateAchievement(ctx context.Context, _ *mcp.CallToolRequest, input Create
 		return nil, CreateAchievementOutput{Error: fmt.Sprintf("activity_id is not applicable to %s achievements", achievementType)}, nil
 	}
 
+	if weightApplicable(achievementType) {
+		if input.WeightKg == nil || *input.WeightKg <= 0 {
+			return nil, CreateAchievementOutput{Error: fmt.Sprintf("weight_kg is required for %s achievements", achievementType)}, nil
+		}
+	} else if input.WeightKg != nil {
+		return nil, CreateAchievementOutput{Error: fmt.Sprintf("weight_kg is not applicable to %s achievements", achievementType)}, nil
+	}
+
+	activityID := input.ActivityID
+	if stepApplicable(achievementType) {
+		if input.StepID == nil {
+			return nil, CreateAchievementOutput{Error: fmt.Sprintf("step_id is required for %s achievements", achievementType)}, nil
+		}
+		step, err := db.GetStep(ctx, *input.StepID, userID)
+		if err != nil {
+			return nil, CreateAchievementOutput{}, fmt.Errorf("database error: %w", err)
+		}
+		if step == nil {
+			return nil, CreateAchievementOutput{Error: "step not found"}, nil
+		}
+		if step.Type != domain.StepTypeRepeatable {
+			return nil, CreateAchievementOutput{Error: "only repeatable steps can be achievement targets"}, nil
+		}
+		if step.Status != domain.StepStatusActive {
+			return nil, CreateAchievementOutput{Error: "step is not active"}, nil
+		}
+		activityID = &step.ActivityID
+	} else if input.StepID != nil {
+		return nil, CreateAchievementOutput{Error: fmt.Sprintf("step_id is not applicable to %s achievements", achievementType)}, nil
+	}
+
 	g := domain.Achievement{
 		UserID:          userID,
 		Name:            input.Name,
 		AchievementType: achievementType,
 		ExerciseID:      input.ExerciseID,
-		ActivityID:      input.ActivityID,
+		ActivityID:      activityID,
+		StepID:          input.StepID,
 		TargetValue:     input.TargetValue,
+		WeightKg:        input.WeightKg,
 		Category:        input.Category,
 		Unit:            input.Unit,
 		StartsAt:        startsAt,

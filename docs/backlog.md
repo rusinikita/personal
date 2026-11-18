@@ -52,20 +52,6 @@ Check the WIP limit (max 6 active activities total, max 3 per `progress_type`) i
 
 **Why:** the document «Ритуалы и процесс» (§2.6, §2.10) treats these limits as load-bearing rules ("новое — только ценой вытеснения"), currently enforced only by the agent counting rows during review — a tool-level check makes the limit hold even outside a review session, instead of depending on the agent remembering to check.
 
-## 07-11-26 — Achievements on steps
-
-Let `create_achievement` target a step, not only a whole activity. Most likely as a new achievement type, `step_execution_count`: reach X executions of a `repeatable` step (progress points with `executed_step_id` pointing at it) since the achievement was created. For example: "go to the Greek speaking club 10 times" as a repeatable step of the Greek activity. Its value is computed and cached the same way as `activity_occurrence_count`, through `refresh_achievements`. It shows on the Achievements page and in the Progress browse tile grid.
-
-Open questions for the feature document: whether a streak type is needed too (`step_streak_count`, and what "consecutive" means, since a step has no `frequency_days` of its own); whether a `one_time` step can be a target at all (a done/not done achievement, or rather a group of one-time steps, e.g. "close 5 steps of activity X"); what happens to the achievement when the step is closed or deleted (block it like `delete_activity` does, or mark the achievement done/failed).
-
-**Why:** today achievements count only check-ins of a whole activity, but the concrete action the user wants to repeat is often a step inside it. An activity check-in doesn't tell which step was done, so such an achievement can't be tracked without a separate `manual` tally kept by hand.
-
-**Use cases:**
-- "Do the long run 20 times" on a repeatable step of the running activity
-- A progress bar for a step that gets skipped often, so it stays visible on the dashboard
-
-**Depends on:** `docs/functions/achievements-spec.md`, `docs/functions/progress-spec.md` (repeatable steps and `executed_step_id`, implemented)
-
 ## 25-09-26 — Mechanics/rituals docs for food, workout, finance
 
 Write mechanics and/or rituals documents for food, workout, and finance through `create_doc` / `create_doc_chunk`, same shape as the activities pair («Механика системы», «Ритуалы и процесс») — mechanics normative against the code, rituals covering the actual day-to-day process (when/why, not just what fields exist).

@@ -24,7 +24,7 @@ import (
 
 // progressAchievementTypes is which achievement_types the Progress browse view's embedded
 // tile grid shows (see docs/functions/achievements-spec.md).
-var progressAchievementTypes = []domain.AchievementType{domain.AchievementTypeActivityOccurrenceCount, domain.AchievementTypeActivityStreakCount}
+var progressAchievementTypes = []domain.AchievementType{domain.AchievementTypeActivityOccurrenceCount, domain.AchievementTypeActivityStreakCount, domain.AchievementTypeStepExecutionCount}
 
 // BrowsePageSize is the fixed page size for every browse-view list (the
 // three activity lists and a drill-down's progress-point history). It's a

@@ -19,6 +19,7 @@ import (
 
 	"personal/action/achievements"
 	"personal/action/money"
+	"personal/action/progress"
 	"personal/domain"
 	"personal/gateways"
 )
@@ -334,6 +335,47 @@ func (s *IntegrationTestSuite) TestWorkoutsDashboard_EmbedsOwnAchievementTiles()
 
 	assert.Equal(s.T(), http.StatusOK, w.Code)
 	assert.Contains(s.T(), w.Body.String(), "Bench Press 100kg")
+}
+
+func (s *IntegrationTestSuite) TestWorkoutsDashboard_EmbedsOwnAchievementTiles_ExerciseRepsAtWeight() {
+	ctx := s.Context()
+	exerciseID := s.createExercise(ctx, "Bench Press", "barbell")
+	wID := s.createWorkout(ctx, time.Now().Add(-time.Hour))
+	s.createSet(ctx, wID, exerciseID, 5, 80, time.Now().Add(-time.Hour))
+
+	weight := 80.0
+	_, _, err := achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{Name: "Bench 80kg x 8", AchievementType: "exercise_reps_at_weight", TargetValue: 8, ExerciseID: &exerciseID, WeightKg: &weight})
+	require.NoError(s.T(), err)
+
+	r := s.workoutDashboardRouter(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/web/workouts", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	assert.Equal(s.T(), http.StatusOK, w.Code)
+	assert.Contains(s.T(), w.Body.String(), "Bench 80kg x 8")
+	assert.Contains(s.T(), w.Body.String(), "5 / 8 reps @ 80kg")
+}
+
+func (s *IntegrationTestSuite) TestProgressBrowse_EmbedsOwnAchievementTiles_StepExecutionCount() {
+	ctx := s.Context()
+	activityID := s.createActivity(ctx, "Greek", domain.ProgressTypeHabitProgress, time.Now().AddDate(0, 0, -30))
+	_, step, err := progress.CreateStep(ctx, nil, progress.CreateStepInput{ActivityID: activityID, Name: "Speaking club", Type: "repeatable"})
+	require.NoError(s.T(), err)
+	stepID := step.Step.ID
+
+	_, _, err = achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{Name: "Speaking club 10 times", AchievementType: "step_execution_count", TargetValue: 10, StepID: &stepID})
+	require.NoError(s.T(), err)
+
+	r := s.browseRouter(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/web/progress/browse", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	assert.Equal(s.T(), http.StatusOK, w.Code)
+	assert.Contains(s.T(), w.Body.String(), "Speaking club 10 times")
+	assert.Contains(s.T(), w.Body.String(), "0 / 10 times")
+	assert.Contains(s.T(), w.Body.String(), fmt.Sprintf("/web/progress/browse/%d", activityID))
 }
 
 func (s *IntegrationTestSuite) TestProgressBrowse_EmbedsOwnAchievementTiles() {

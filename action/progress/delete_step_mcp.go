@@ -24,7 +24,7 @@ Use this tool when the user abandons a next-action they no longer want tracked â
 Required input:
 - step_id: Get from get_step_list
 
-Errors if the step doesn't exist or isn't owned by the user.
+Errors if the step doesn't exist, isn't owned by the user, or if an achievement still references it (the achievement must be deleted first).
 
 Cannot be undone.`,
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"personal/action/achievements"
 	"personal/action/progress"
 	"personal/domain"
 	"personal/gateways"
@@ -217,6 +218,27 @@ func (s *IntegrationTestSuite) TestDeleteStep_Success() {
 	step, err := s.Repo().GetStep(ctx, created.Step.ID, userID)
 	require.NoError(s.T(), err)
 	assert.Nil(s.T(), step)
+}
+
+func (s *IntegrationTestSuite) TestDeleteStep_ReferencedByAchievement_Rejected() {
+	ctx := s.Context()
+	userID := gateways.UserIDFromContext(ctx)
+	activityID := s.createActivity(ctx, "Greek", domain.ProgressTypeHabitProgress, time.Now().AddDate(0, 0, -5))
+	_, created, err := progress.CreateStep(ctx, nil, progress.CreateStepInput{ActivityID: activityID, Name: "Speaking club", Type: "repeatable"})
+	require.NoError(s.T(), err)
+	stepID := created.Step.ID
+
+	_, ach, err := achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{Name: "Speaking club 10 times", AchievementType: "step_execution_count", TargetValue: 10, StepID: &stepID})
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), ach.Error)
+
+	_, _, err = progress.DeleteStep(ctx, nil, progress.DeleteStepInput{StepID: stepID})
+	require.Error(s.T(), err)
+	assert.Contains(s.T(), err.Error(), "an achievement still references it")
+
+	step, err := s.Repo().GetStep(ctx, stepID, userID)
+	require.NoError(s.T(), err)
+	assert.NotNil(s.T(), step, "the step must still exist")
 }
 
 func (s *IntegrationTestSuite) TestDeleteStep_NotFound() {

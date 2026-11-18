@@ -15,6 +15,7 @@ import (
 
 	"personal/action/achievements"
 	"personal/action/money"
+	"personal/action/progress"
 	"personal/domain"
 )
 
@@ -98,6 +99,72 @@ func (s *IntegrationTestSuite) TestCreateAchievement_ExerciseTotalVolume_SumsWei
 	assert.InDelta(s.T(), 1000.0, out.Achievement.CurrentValue, 0.01)
 }
 
+func (s *IntegrationTestSuite) TestCreateAchievement_ExerciseRepsAtWeight_MostRepsInSetAtOrAboveWeight() {
+	ctx := s.Context()
+	exerciseID := s.createExercise(ctx, "Bench Press", "barbell")
+
+	wID := s.createWorkout(ctx, time.Now().Add(-48*time.Hour))
+	s.createSet(ctx, wID, exerciseID, 12, 70, time.Now().Add(-48*time.Hour))  // lighter — ignored
+	s.createSet(ctx, wID, exerciseID, 5, 80, time.Now().Add(-48*time.Hour))   // counts
+	s.createSet(ctx, wID, exerciseID, 3, 82.5, time.Now().Add(-48*time.Hour)) // heavier, fewer reps
+
+	weight := 80.0
+	_, out, err := achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{
+		Name: "Bench 80kg x 8", AchievementType: "exercise_reps_at_weight", TargetValue: 8, ExerciseID: &exerciseID, WeightKg: &weight,
+	})
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), out.Error)
+	assert.InDelta(s.T(), 5.0, out.Achievement.CurrentValue, 0.01, "most reps in one set at 80kg or more; lighter sets don't count")
+	require.NotNil(s.T(), out.Achievement.WeightKg)
+	assert.InDelta(s.T(), 80.0, *out.Achievement.WeightKg, 0.01)
+}
+
+func (s *IntegrationTestSuite) TestCreateAchievement_ExerciseRepsAtWeight_ZeroWhenWeightNeverLifted() {
+	ctx := s.Context()
+	exerciseID := s.createExercise(ctx, "Bench Press", "barbell")
+
+	wID := s.createWorkout(ctx, time.Now().Add(-time.Hour))
+	s.createSet(ctx, wID, exerciseID, 10, 75, time.Now().Add(-time.Hour))
+
+	weight := 80.0
+	_, out, err := achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{
+		Name: "Bench 80kg x 8", AchievementType: "exercise_reps_at_weight", TargetValue: 8, ExerciseID: &exerciseID, WeightKg: &weight,
+	})
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), out.Error)
+	assert.Equal(s.T(), 0.0, out.Achievement.CurrentValue)
+}
+
+func (s *IntegrationTestSuite) TestCreateAchievement_StepExecutionCount_CountsSinceStartsAt_FillsActivityID() {
+	ctx := s.Context()
+	userID := s.UserID()
+	now := time.Now().UTC()
+	activityID := s.createActivity(ctx, "Greek", domain.ProgressTypeHabitProgress, now.Add(-30*24*time.Hour))
+	_, step, err := progress.CreateStep(ctx, nil, progress.CreateStepInput{ActivityID: activityID, Name: "Speaking club", Type: "repeatable"})
+	require.NoError(s.T(), err)
+	stepID := step.Step.ID
+
+	starts := now.Add(-10 * 24 * time.Hour)
+	for _, at := range []time.Time{now.Add(-20 * 24 * time.Hour), now.Add(-5 * 24 * time.Hour), now.Add(-24 * time.Hour)} {
+		_, err := s.Repo().CreateProgress(ctx, &domain.ActivityPoint{UserID: userID, ActivityID: activityID, Value: 1, ProgressAt: at, ExecutedStepID: &stepID})
+		require.NoError(s.T(), err)
+	}
+	// A point of the same activity without the step must not count.
+	_, err = s.Repo().CreateProgress(ctx, &domain.ActivityPoint{UserID: userID, ActivityID: activityID, Value: 1, ProgressAt: now.Add(-2 * 24 * time.Hour)})
+	require.NoError(s.T(), err)
+
+	_, out, err := achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{
+		Name: "Speaking club 10 times", AchievementType: "step_execution_count", TargetValue: 10, StepID: &stepID, StartsAt: &starts,
+	})
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), out.Error)
+	assert.InDelta(s.T(), 2.0, out.Achievement.CurrentValue, 0.01)
+	require.NotNil(s.T(), out.Achievement.StepID)
+	assert.Equal(s.T(), stepID, *out.Achievement.StepID)
+	require.NotNil(s.T(), out.Achievement.ActivityID)
+	assert.Equal(s.T(), activityID, *out.Achievement.ActivityID, "activity_id is filled from the step")
+}
+
 func (s *IntegrationTestSuite) TestCreateAchievement_ActivityOccurrenceCount_CountsSinceStartsAt() {
 	ctx := s.Context()
 	userID := s.UserID()
@@ -178,6 +245,18 @@ func (s *IntegrationTestSuite) TestCreateAchievement_ValidationErrors() {
 	pastEnd := time.Now().Add(-time.Hour)
 	badExerciseID := int64(999999)
 	badActivityID := int64(999999)
+	badStepID := int64(999999)
+	weight := 80.0
+	exerciseID := s.createExercise(ctx, "Bench Press", "barbell")
+	activityID := s.createActivity(ctx, "Greek", domain.ProgressTypeHabitProgress, time.Now().AddDate(0, 0, -30))
+	_, oneTime, err := progress.CreateStep(ctx, nil, progress.CreateStepInput{ActivityID: activityID, Name: "Buy book", Type: "one_time"})
+	require.NoError(s.T(), err)
+	_, finishedStep, err := progress.CreateStep(ctx, nil, progress.CreateStepInput{ActivityID: activityID, Name: "Old club", Type: "repeatable"})
+	require.NoError(s.T(), err)
+	finished := "finished"
+	_, _, err = progress.EditStep(ctx, nil, progress.EditStepInput{StepID: finishedStep.Step.ID, Status: &finished})
+	require.NoError(s.T(), err)
+	oneTimeID, finishedID := oneTime.Step.ID, finishedStep.Step.ID
 
 	cases := []struct {
 		name  string
@@ -194,6 +273,13 @@ func (s *IntegrationTestSuite) TestCreateAchievement_ValidationErrors() {
 		{"exercise_max_weight not found", achievements.CreateAchievementInput{Name: "x", AchievementType: "exercise_max_weight", TargetValue: 1, ExerciseID: &badExerciseID}, "exercise not found"},
 		{"activity_occurrence_count missing activity_id", achievements.CreateAchievementInput{Name: "x", AchievementType: "activity_occurrence_count", TargetValue: 1}, "activity_id is required for activity_occurrence_count achievements"},
 		{"activity_occurrence_count not found", achievements.CreateAchievementInput{Name: "x", AchievementType: "activity_occurrence_count", TargetValue: 1, ActivityID: &badActivityID}, "activity not found"},
+		{"exercise_reps_at_weight missing weight_kg", achievements.CreateAchievementInput{Name: "x", AchievementType: "exercise_reps_at_weight", TargetValue: 8, ExerciseID: &exerciseID}, "weight_kg is required for exercise_reps_at_weight achievements"},
+		{"weight_kg on another type", achievements.CreateAchievementInput{Name: "x", AchievementType: "exercise_max_weight", TargetValue: 8, ExerciseID: &exerciseID, WeightKg: &weight}, "weight_kg is not applicable to exercise_max_weight achievements"},
+		{"step_execution_count missing step_id", achievements.CreateAchievementInput{Name: "x", AchievementType: "step_execution_count", TargetValue: 1}, "step_id is required for step_execution_count achievements"},
+		{"step_execution_count not found", achievements.CreateAchievementInput{Name: "x", AchievementType: "step_execution_count", TargetValue: 1, StepID: &badStepID}, "step not found"},
+		{"step_execution_count one time step", achievements.CreateAchievementInput{Name: "x", AchievementType: "step_execution_count", TargetValue: 1, StepID: &oneTimeID}, "only repeatable steps can be achievement targets"},
+		{"step_execution_count finished step", achievements.CreateAchievementInput{Name: "x", AchievementType: "step_execution_count", TargetValue: 1, StepID: &finishedID}, "step is not active"},
+		{"step_execution_count rejects activity_id", achievements.CreateAchievementInput{Name: "x", AchievementType: "step_execution_count", TargetValue: 1, StepID: &finishedID, ActivityID: &activityID}, "activity_id is not applicable to step_execution_count achievements"},
 	}
 
 	for _, tc := range cases {
@@ -337,6 +423,67 @@ func (s *IntegrationTestSuite) TestRefreshAchievements_AllActive_SkipsManual() {
 	assert.Equal(s.T(), 1, out.Refreshed, "manual must be skipped")
 	assert.NotZero(s.T(), spendAchievement.ID)
 	assert.NotZero(s.T(), manualAchievement.ID)
+}
+
+func (s *IntegrationTestSuite) TestRefreshAchievements_StepExecutionCount_CountsNewExecutions_KeepsValueAfterStepFinished() {
+	ctx := s.Context()
+	activityID := s.createActivity(ctx, "Greek", domain.ProgressTypeHabitProgress, time.Now().AddDate(0, 0, -30))
+	_, step, err := progress.CreateStep(ctx, nil, progress.CreateStepInput{ActivityID: activityID, Name: "Speaking club", Type: "repeatable"})
+	require.NoError(s.T(), err)
+	stepID := step.Step.ID
+
+	starts := time.Now().Add(-time.Hour)
+	_, created, err := achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{
+		Name: "Speaking club 10 times", AchievementType: "step_execution_count", TargetValue: 10, StepID: &stepID, StartsAt: &starts,
+	})
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), created.Error)
+	assert.Equal(s.T(), 0.0, created.Achievement.CurrentValue)
+
+	for i := 0; i < 2; i++ {
+		_, _, err = progress.CreateProgressPoint(ctx, nil, progress.CreateProgressPointInput{ActivityID: activityID, Value: 1, ExecutedStepID: &stepID})
+		require.NoError(s.T(), err)
+	}
+
+	achievementID := created.ID
+	_, out, err := achievements.RefreshAchievements(ctx, nil, achievements.RefreshAchievementsInput{AchievementID: &achievementID})
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), out.Error)
+	assert.InDelta(s.T(), 2.0, out.Achievement.CurrentValue, 0.01)
+
+	finished := "finished"
+	_, _, err = progress.EditStep(ctx, nil, progress.EditStepInput{StepID: stepID, Status: &finished})
+	require.NoError(s.T(), err)
+
+	_, out, err = achievements.RefreshAchievements(ctx, nil, achievements.RefreshAchievementsInput{AchievementID: &achievementID})
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), out.Error)
+	assert.InDelta(s.T(), 2.0, out.Achievement.CurrentValue, 0.01, "a finished step keeps its achievement and its count")
+}
+
+func (s *IntegrationTestSuite) TestRefreshAchievements_ExerciseRepsAtWeight_PicksUpNewSetWithMoreReps() {
+	ctx := s.Context()
+	exerciseID := s.createExercise(ctx, "Bench Press", "barbell")
+	wID := s.createWorkout(ctx, time.Now().Add(-48*time.Hour))
+	s.createSet(ctx, wID, exerciseID, 5, 80, time.Now().Add(-48*time.Hour))
+
+	weight := 80.0
+	_, created, err := achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{
+		Name: "Bench 80kg x 8", AchievementType: "exercise_reps_at_weight", TargetValue: 8, ExerciseID: &exerciseID, WeightKg: &weight,
+	})
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), created.Error)
+	assert.InDelta(s.T(), 5.0, created.Achievement.CurrentValue, 0.01)
+
+	w2 := s.createWorkout(ctx, time.Now())
+	s.createSet(ctx, w2, exerciseID, 7, 80, time.Now())
+
+	achievementID := created.ID
+	_, out, err := achievements.RefreshAchievements(ctx, nil, achievements.RefreshAchievementsInput{AchievementID: &achievementID})
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), out.Error)
+	assert.InDelta(s.T(), 7.0, out.Achievement.CurrentValue, 0.01)
+	assert.InDelta(s.T(), 1.0, out.Achievement.RemainingValue, 0.01)
 }
 
 func (s *IntegrationTestSuite) TestRefreshAchievements_ManualAchievement_Rejected() {

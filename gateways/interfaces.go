@@ -186,6 +186,9 @@ type DB interface {
 	// GetExerciseVolume sums sets.weight_kg * sets.reps for an exercise
 	// since a given time — powers exercise_total_volume achievements.
 	GetExerciseVolume(ctx context.Context, userID int64, exerciseID int64, since time.Time) (float64, error)
+	// GetMaxRepsAtWeight returns the most reps in one set of an exercise at
+	// weight_kg >= minWeightKg, all time — powers exercise_reps_at_weight achievements.
+	GetMaxRepsAtWeight(ctx context.Context, userID int64, exerciseID int64, minWeightKg float64) (int64, error)
 
 	// OAuth authorization server state (see docs/functions/auth-spec.md)
 

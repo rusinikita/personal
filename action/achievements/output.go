@@ -16,6 +16,8 @@ type AchievementOutput struct {
 	AchievementType    string     `json:"achievement_type"`
 	ExerciseID         *int64     `json:"exercise_id,omitempty"`
 	ActivityID         *int64     `json:"activity_id,omitempty"`
+	StepID             *int64     `json:"step_id,omitempty"`
+	WeightKg           *float64   `json:"weight_kg,omitempty"`
 	TargetValue        float64    `json:"target_value"`
 	CurrentValue       float64    `json:"current_value"`
 	RemainingValue     float64    `json:"remaining_value"`
@@ -35,6 +37,8 @@ func toAchievementOutput(g domain.Achievement) AchievementOutput {
 		AchievementType:    string(g.AchievementType),
 		ExerciseID:         g.ExerciseID,
 		ActivityID:         g.ActivityID,
+		StepID:             g.StepID,
+		WeightKg:           g.WeightKg,
 		TargetValue:        g.TargetValue,
 		CurrentValue:       g.CurrentValue,
 		RemainingValue:     g.RemainingValue(),

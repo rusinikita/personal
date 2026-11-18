@@ -21,7 +21,7 @@ import (
 
 // workoutAchievementTypes is which achievement_types the Workouts embedded tile grid
 // shows (see docs/functions/achievements-spec.md).
-var workoutAchievementTypes = []domain.AchievementType{domain.AchievementTypeExerciseMaxWeight, domain.AchievementTypeExerciseTotalVolume}
+var workoutAchievementTypes = []domain.AchievementType{domain.AchievementTypeExerciseMaxWeight, domain.AchievementTypeExerciseRepsAtWeight, domain.AchievementTypeExerciseTotalVolume}
 
 // exerciseHistoryWorkoutsLimit is how many newest workouts containing the
 // exercise the drill-down loads sets from, for its chart and history table.

@@ -16,7 +16,7 @@ var UpdateAchievementMCPDefinition = mcp.Tool{
 	Name: "update_achievement",
 	Description: "Edit mutable fields of an existing achievement by ID — name, target_value, ends_at (or clear_ends_at " +
 		"to remove the deadline), and, when they apply to the achievement's own achievement_type, category (money_spend only) " +
-		"and unit. current_value is only editable this way for manual achievements — for the other six, use refresh_achievements " +
+		"and unit. current_value is only editable this way for manual achievements — for the other eight, use refresh_achievements " +
 		"to bring it up to date instead.",
 	Annotations: &mcp.ToolAnnotations{
 		DestructiveHint: util.Ptr(true),

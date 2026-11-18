@@ -92,12 +92,13 @@ type ActivityFilter struct {
 
 // ProgressFilter defines query parameters for listing progress points
 type ProgressFilter struct {
-	UserID     int64     `json:"user_id"`
-	ActivityID int64     `json:"activity_id,omitempty" jsonschema:"Filter by activity ID (0 = all activities)"`
-	From       time.Time `json:"from,omitempty" jsonschema:"Start date filter (empty = no start filter)"`
-	To         time.Time `json:"to,omitempty" jsonschema:"End date filter (empty = no end filter)"`
-	Limit      int64     `json:"limit,omitempty" jsonschema:"Limit of returned progresses sorted by progress_at DESC"`
-	Offset     int64     `json:"offset,omitempty" jsonschema:"Row offset for browse-view drill-down pagination"`
+	UserID         int64     `json:"user_id"`
+	ActivityID     int64     `json:"activity_id,omitempty" jsonschema:"Filter by activity ID (0 = all activities)"`
+	ExecutedStepID int64     `json:"executed_step_id,omitempty" jsonschema:"Only points that executed this repeatable step (0 = no filter)"`
+	From           time.Time `json:"from,omitempty" jsonschema:"Start date filter (empty = no start filter)"`
+	To             time.Time `json:"to,omitempty" jsonschema:"End date filter (empty = no end filter)"`
+	Limit          int64     `json:"limit,omitempty" jsonschema:"Limit of returned progresses sorted by progress_at DESC"`
+	Offset         int64     `json:"offset,omitempty" jsonschema:"Row offset for browse-view drill-down pagination"`
 }
 
 // ActivityPointWithActivity is ActivityPoint enriched with the parent activity name

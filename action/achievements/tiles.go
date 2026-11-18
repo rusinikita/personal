@@ -47,8 +47,19 @@ func progressLabel(g domain.Achievement, rawPercent float64) string {
 		return fmt.Sprintf("€%.2f / €%.2f (%.0f%%)", g.CurrentValue, g.TargetValue, rawPercent)
 	case domain.AchievementTypeExerciseMaxWeight, domain.AchievementTypeExerciseTotalVolume:
 		return fmt.Sprintf("%skg / %skg", formatNumber(g.CurrentValue), formatNumber(g.TargetValue))
+	case domain.AchievementTypeExerciseRepsAtWeight:
+		weight := 0.0
+		if g.WeightKg != nil {
+			weight = *g.WeightKg
+		}
+		return fmt.Sprintf("%s / %s reps @ %skg", formatNumber(g.CurrentValue), formatNumber(g.TargetValue), formatNumber(weight))
 	case domain.AchievementTypeActivityStreakCount:
 		return fmt.Sprintf("%s / %s day streak", formatNumber(g.CurrentValue), formatNumber(g.TargetValue))
+	case domain.AchievementTypeStepExecutionCount:
+		if g.Unit == nil || *g.Unit == "" {
+			return fmt.Sprintf("%s / %s times", formatNumber(g.CurrentValue), formatNumber(g.TargetValue))
+		}
+		return fmt.Sprintf("%s / %s%s", formatNumber(g.CurrentValue), formatNumber(g.TargetValue), unitSuffix(g.Unit))
 	default: // activity_occurrence_count, manual
 		return fmt.Sprintf("%s / %s%s", formatNumber(g.CurrentValue), formatNumber(g.TargetValue), unitSuffix(g.Unit))
 	}
@@ -72,12 +83,12 @@ func achievementLinkURL(g domain.Achievement) string {
 		v := url.Values{}
 		v.Set("category", *g.Category)
 		return "/web/money/transactions?" + v.Encode()
-	case domain.AchievementTypeExerciseMaxWeight, domain.AchievementTypeExerciseTotalVolume:
+	case domain.AchievementTypeExerciseMaxWeight, domain.AchievementTypeExerciseRepsAtWeight, domain.AchievementTypeExerciseTotalVolume:
 		if g.ExerciseID == nil {
 			return ""
 		}
 		return fmt.Sprintf("/web/workouts/%d", *g.ExerciseID)
-	case domain.AchievementTypeActivityOccurrenceCount, domain.AchievementTypeActivityStreakCount:
+	case domain.AchievementTypeActivityOccurrenceCount, domain.AchievementTypeActivityStreakCount, domain.AchievementTypeStepExecutionCount:
 		if g.ActivityID == nil {
 			return ""
 		}
@@ -113,11 +124,11 @@ func toAchievementTileData(g domain.Achievement) webui.AchievementTileData {
 // then everything else (manual).
 func achievementCategoryRank(t domain.AchievementType) int {
 	switch t {
-	case domain.AchievementTypeActivityOccurrenceCount, domain.AchievementTypeActivityStreakCount:
+	case domain.AchievementTypeActivityOccurrenceCount, domain.AchievementTypeActivityStreakCount, domain.AchievementTypeStepExecutionCount:
 		return 1
 	case domain.AchievementTypeMoneySaving, domain.AchievementTypeMoneySpend:
 		return 2
-	case domain.AchievementTypeExerciseMaxWeight, domain.AchievementTypeExerciseTotalVolume:
+	case domain.AchievementTypeExerciseMaxWeight, domain.AchievementTypeExerciseRepsAtWeight, domain.AchievementTypeExerciseTotalVolume:
 		return 3
 	default: // manual
 		return 4

@@ -167,7 +167,7 @@ func WriteMigrations(w io.Writer) error {
 }
 
 func (r *repository) TruncateUserData(ctx context.Context, userID int64) error {
-	// achievements.exercise_id/activity_id are real FKs into exercises/activities —
+	// achievements.exercise_id/activity_id/step_id are real FKs into exercises/activities/steps —
 	// deleted first so those tables' own deletes below don't hit a
 	// foreign-key violation.
 	_, err := r.db.Exec(ctx, `DELETE FROM achievements WHERE user_id = $1`, userID)
@@ -2058,6 +2058,10 @@ func (r *repository) refreshLastPointAt(ctx context.Context, activityID int64) e
 func applyProgressFilter(query squirrel.SelectBuilder, filter domain.ProgressFilter) squirrel.SelectBuilder {
 	query = query.Where(squirrel.Eq{"user_id": filter.UserID})
 
+	if filter.ExecutedStepID != 0 {
+		query = query.Where(squirrel.Eq{"executed_step_id": filter.ExecutedStepID})
+	}
+
 	if filter.ActivityID != 0 {
 		query = query.Where(squirrel.Eq{"activity_id": filter.ActivityID})
 	}
@@ -2444,9 +2448,16 @@ func (r *repository) UpdateStep(ctx context.Context, step *domain.Step) error {
 	return nil
 }
 
+// DeleteStep hard-deletes a step; an achievement still referencing it
+// (achievements.step_id has no ON DELETE clause) blocks the delete with a
+// foreign-key violation, surfaced here as a clear error.
 func (r *repository) DeleteStep(ctx context.Context, stepID int64, userID int64) error {
 	result, err := r.db.Exec(ctx, `DELETE FROM steps WHERE id = $1 AND user_id = $2`, stepID, userID)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation {
+			return fmt.Errorf("cannot delete step: an achievement still references it — delete the achievement first")
+		}
 		return err
 	}
 
@@ -2490,6 +2501,7 @@ type achievementDetails struct {
 	Category           *string  `json:"category,omitempty"`
 	Unit               *string  `json:"unit,omitempty"`
 	BaselineBalanceEUR *float64 `json:"baseline_balance_eur,omitempty"`
+	WeightKg           *float64 `json:"weight_kg,omitempty"`
 }
 
 func marshalAchievementDetails(g *domain.Achievement) ([]byte, error) {
@@ -2497,6 +2509,7 @@ func marshalAchievementDetails(g *domain.Achievement) ([]byte, error) {
 		Category:           g.Category,
 		Unit:               g.Unit,
 		BaselineBalanceEUR: g.BaselineBalanceEUR,
+		WeightKg:           g.WeightKg,
 	})
 }
 
@@ -2511,7 +2524,7 @@ func scanAchievement(row achievementRowScanner) (*domain.Achievement, error) {
 	var g domain.Achievement
 	var details []byte
 	err := row.Scan(
-		&g.ID, &g.UserID, &g.Name, &g.AchievementType, &g.ExerciseID, &g.ActivityID,
+		&g.ID, &g.UserID, &g.Name, &g.AchievementType, &g.ExerciseID, &g.ActivityID, &g.StepID,
 		&g.TargetValue, &g.CurrentValue, &details, &g.StartsAt, &g.EndsAt,
 		&g.CreatedAt, &g.UpdatedAt,
 	)
@@ -2525,10 +2538,11 @@ func scanAchievement(row achievementRowScanner) (*domain.Achievement, error) {
 	g.Category = d.Category
 	g.Unit = d.Unit
 	g.BaselineBalanceEUR = d.BaselineBalanceEUR
+	g.WeightKg = d.WeightKg
 	return &g, nil
 }
 
-const achievementColumns = "id, user_id, name, achievement_type, exercise_id, activity_id, target_value, current_value, details, starts_at, ends_at, created_at, updated_at"
+const achievementColumns = "id, user_id, name, achievement_type, exercise_id, activity_id, step_id, target_value, current_value, details, starts_at, ends_at, created_at, updated_at"
 
 func (r *repository) CreateAchievement(ctx context.Context, g *domain.Achievement) (int64, error) {
 	details, err := marshalAchievementDetails(g)
@@ -2541,10 +2555,10 @@ func (r *repository) CreateAchievement(ctx context.Context, g *domain.Achievemen
 
 	var id int64
 	err = r.db.QueryRow(ctx, `
-		INSERT INTO achievements (user_id, name, achievement_type, exercise_id, activity_id, target_value, current_value, details, starts_at, ends_at, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		INSERT INTO achievements (user_id, name, achievement_type, exercise_id, activity_id, step_id, target_value, current_value, details, starts_at, ends_at, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		RETURNING id`,
-		g.UserID, g.Name, g.AchievementType, g.ExerciseID, g.ActivityID, g.TargetValue, g.CurrentValue,
+		g.UserID, g.Name, g.AchievementType, g.ExerciseID, g.ActivityID, g.StepID, g.TargetValue, g.CurrentValue,
 		details, g.StartsAt, g.EndsAt, g.CreatedAt, g.UpdatedAt,
 	).Scan(&id)
 	return id, err
@@ -2665,6 +2679,20 @@ func (r *repository) GetExerciseVolume(ctx context.Context, userID int64, exerci
 		userID, exerciseID, since,
 	).Scan(&volume)
 	return volume, err
+}
+
+// GetMaxRepsAtWeight returns the most reps done in one set of exerciseID at
+// weight_kg >= minWeightKg, all time (0 when there is none) — powers
+// exercise_reps_at_weight achievements.
+func (r *repository) GetMaxRepsAtWeight(ctx context.Context, userID int64, exerciseID int64, minWeightKg float64) (int64, error) {
+	var reps int64
+	err := r.db.QueryRow(ctx, `
+		SELECT COALESCE(MAX(reps), 0)
+		FROM sets
+		WHERE user_id = $1 AND exercise_id = $2 AND weight_kg >= $3`,
+		userID, exerciseID, minWeightKg,
+	).Scan(&reps)
+	return reps, err
 }
 
 // ---------------------------------------------------------------------------
