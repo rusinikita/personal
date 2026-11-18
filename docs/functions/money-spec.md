@@ -365,6 +365,15 @@ Simple HTML page for uploading bank CSV exports. Not exposed via MCP — intende
 - Infer `category` from merchant name + description using keyword heuristics
 - Falls back to empty string if no match — agent can fix later via `edit_transactions`
 
+**Category rules retune** (one-off agent session, no new tool, route or table):
+- Ground truth: every existing transaction's current `category`, already fixed by hand via `edit_transactions` / web edits
+- Replay: for each transaction, `InferCategory(RecognizeMerchant(original_description), original_description)` and `InferTypeOverride(original_description)` — the same inputs import used, not the possibly edited `merchant`. Transactions without `original_description` (added via `add_transactions`) are skipped
+- Report: mismatches grouped by merchant, by MCC and by matched keyword, with counts; plus the match share before the change
+- Rule changes in `action/money/parser.go` (`categoryRules`, `mccCategories`, `countryNames`, `typeOverrides`): add a rule where a merchant or MCC consistently ends up in one category; narrow or drop a keyword that misfires on unrelated merchants; leave merchants with mixed final categories to manual fixing
+- Check: replay again and report the match share after; it must be higher than before
+- Existing transactions keep their categories — nothing is re-categorized
+- Replay script and data dump stay outside the repo; only `parser.go` and `parser_test.go` change
+
 **Final step**:
 - `amount_eur` = amount if currency = EUR, else store original and set amount_eur = 0 for manual correction
 - Bulk insert via `AddTransactions`
@@ -383,6 +392,10 @@ Simple HTML page for uploading bank CSV exports. Not exposed via MCP — intende
 - **Spending Export Category Depth**: 1 (top-level grouping, same as the dashboard's category table)
 
 ## E2E Tests
+
+In `action/money/parser_test.go` (unit):
+
+- `TestInferCategory_*`: one table case per added or changed rule (description → expected category); a narrowed keyword no longer matches the unrelated merchant it misfired on
 
 In `tests/money_add_transactions_idempotency_test.go`:
 
@@ -425,6 +438,7 @@ In `tests/money_import_test.go`:
 
 ## Changelog
 
+- **18-11-26** — category rules retuned from existing transactions' final categories: one-off replay procedure, existing transactions not re-categorized (Web UI → Import Page, E2E Tests)
 - **03-10-26** — migrated to the new spec template: removed Best Practices Applied and the sequence diagrams together with every reference to them; Configuration narrowed (enum list dropped); added E2E Tests; added Changelog (Architecture Diagrams, Configuration, E2E Tests, Changelog)
 - **29-09-26** — category table's last-month column split into current and previous month (Web UI)
 - **26-09-26** — goals references renamed to achievements (Overview, Web UI)

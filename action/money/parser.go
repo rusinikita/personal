@@ -295,6 +295,29 @@ var categoryRules = []struct {
 	{"maria sofokleous", "education/driving"},
 	{"phivos charalambous", "education/driving"},
 	{"christakis christoforou", "education/driving"},
+	{"valentyn korniiko", "entertainment/meetups"},
+	{"credit advice", "income/reimbursement"},
+	// Cafes, snacks & markets
+	{"natives coffee", "food/cafe"},
+	{"thalassaki", "food/cafe"},
+	{"elpageo", "food/snacks"},
+	{"christakis parekklisiot", "food/market"},
+	// Restaurants & bars
+	{"haru ramen", "food/restaurant"},
+	{"just shawarma", "food/restaurant"},
+	{"bistrot", "food/restaurant"},
+	{"bella ciao", "food/restaurant"},
+	// Groceries
+	{"wine case", "groceries"},
+	// Transport
+	{"glastonos", "transport/fuel"},
+	{"nextbike", "transport/bicyclesharing"},
+	// Shopping, services & entertainment
+	{"what's up stores", "shopping/misc"},
+	{"cyta bills", "housing/utilities"},
+	{"giorti tou krasiou", "entertainment/events"},
+	// Travel
+	{"astry purchase", "travel/hotel"},
 	{"starbucks", "food/cafe"},
 	{"costa", "food/cafe"},
 	{"lidl", "groceries"},
@@ -459,7 +482,7 @@ var categoryRules = []struct {
 	// Utilities & finance
 	{"primetel", "housing/utilities"},
 	{"waterboard", "housing/utilities"},
-	{"ibu-maintenance", "housing/utilities"},
+	{"ibu-maintenance", "finance/bank-fees"},
 	{"revolut", "transfer/topup"},
 	{"atm cash", "transfer/cash"},
 	// Cafes
@@ -480,6 +503,9 @@ var categoryRules = []struct {
 	{"processing fees", "finance/bank-fees"},
 	{"opo trnsfr", "finance/bank-fees"},
 	{"o.p.o", "finance/bank-fees"},
+	// Revolut person-to-person transfers not matched by a named rule above
+	{"transfer to ", "transfer/personal"},
+	{"transfer from ", "income/transfer"},
 }
 
 // countryPrefixRe matches a leading 2-letter country code, e.g. the "ME" in
@@ -549,9 +575,17 @@ var countryNames = map[string]string{
 	"YE": "yemen", "ZA": "southafrica", "ZM": "zambia", "ZW": "zimbabwe",
 }
 
+// domesticPurchaseRe matches the Bank of Cyprus marker of a card purchase made
+// in Cyprus. Such descriptions start with the merchant name, whose first word
+// can look like a country code ("LA PHARM", "TO THEATRAKI", "HA NOI").
+var domesticPurchaseRe = regexp.MustCompile(`\bPURCHASE CY Card\b`)
+
 // inferCategoryByCountry returns a "travel/<country>" fallback category
 // derived from a leading country-code prefix in the raw description.
 func inferCategoryByCountry(description string) string {
+	if domesticPurchaseRe.MatchString(description) {
+		return ""
+	}
 	m := countryPrefixRe.FindStringSubmatch(strings.TrimSpace(description))
 	if m == nil {
 		return ""
@@ -601,7 +635,6 @@ var typeOverrides = []struct {
 }{
 	{"top-up by", "transfer"},
 	{"revolut", "transfer"},
-	{"atm cash", "transfer"},
 }
 
 // InferTypeOverride returns a forced transaction type for known description patterns.

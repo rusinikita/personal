@@ -148,25 +148,6 @@ Come up with a new visualization for the e-ink displays and for a tablet hanging
 
 **Open question:** decide in the feature doc what the concept is before any screens: which information earns a place, whether it is one screen or a rotation, what the game mechanic is, and whether the rotation is an accepted exception to the "no client-side JS" rule for web pages.
 
-## 06-11-26 — Money: retune category inference from existing transactions
-
-Go through all existing transactions, compare the category `InferCategory` would give from each one's properties (merchant, raw description, MCC, country, account, amount, type) with the category the transaction ended up with after manual fixes (`edit_transactions`, web edits), and update the rules in `action/money/parser.go` (`categoryRules`, `mccCategories`, the country fallback, `InferTypeOverride`) so new imports land in the right category without fixing them by hand.
-
-- Analysis: list mismatches grouped by merchant / keyword / MCC, with counts, to see which rules are missing, wrong or too broad
-- Rule changes: add or fix keyword and MCC rules where the final category is consistent for a merchant or MCC; leave ambiguous merchants (same merchant, different final categories) to manual fixing
-- Check: after the change, re-running inference over the existing transactions matches the final categories better than before (report the share before and after)
-
-Open questions for the feature document: whether the re-categorization report is a one-off agent session over `get_transactions` or a repeatable MCP tool / web page; whether existing transactions are re-categorized by the new rules or keep their current categories (they already hold the final ones, so likely keep).
-
-**Why:** the hardcoded rules were written from a few exports, and many imported transactions still need their category fixed by hand; the fixed categories already in the database are the best ground truth for what the rules should say.
-
-**Use cases:**
-- A merchant that is always moved from one category to another gets its own rule
-- An MCC whose transactions mostly end up in one category maps to it
-- Spotting rules that misfire on unrelated merchants because a keyword is too short or too common
-
-**Depends on:** `docs/functions/money-spec.md` (implemented); related to 01-11-26 — Dynamic transaction parsing rules in Lua (better to retune the rules before they are ported to Lua, or retune them in Lua if that lands first)
-
 ## 01-11-26 — Dynamic transaction parsing rules in Lua
 
 Move transaction import rules out of Go code into Lua scripts stored in the user's profile settings, so the user can tell their agent to add a new import, with its column parsing and category rules, without any Go change or deploy.
