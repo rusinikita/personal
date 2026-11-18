@@ -91,6 +91,25 @@ Store users in the database and give each user a profile with their own settings
 
 **Open question:** define what the manifest is and how the agent uses it; decide in the feature doc whether it overlaps with documents (`docs/functions/docs-spec.md`), e.g. stored as one of those documents instead of a profile field.
 
+## 11-11-26 — Docs: file storage for images and PDFs, with MCP tools and web UI
+
+Documents hold text chunks only. Add file storage for images (PNG/JPEG) and PDFs, attached to a document (and optionally to one chunk), so a document can carry the pictures and source pages its text refers to:
+
+- **Storage**: files stored per user (`user_id` scoped like everything else), with name, content type, size and the document / chunk they belong to; where the bytes live (database blob, local volume, S3-compatible bucket) is decided in the feature document. Size and type limits checked before writing
+- **MCP tools**: upload a file to a document (base64 or a URL to fetch), list a document's files, read one (an image an agent can look at, a PDF page or page range), delete one. A chunk can reference an attached file by id in its markdown, so `get_doc` shows which pictures go with which task
+- **Web UI on the docs pages**: show attached images inline next to the chunk that references them, a list of the document's files with download links, and an upload form (POST form, write-then-redirect, no client-side JS)
+
+Open questions: whether a PDF is stored whole or split into pages; whether to render PDF pages to images on upload (so the agent and the web page can show one page); thumbnails; per-user storage quota; what happens to files when a document or chunk is deleted.
+
+**Why:** the Greek A1 exercise banks lost their pictures in the transfer from PDF — 56 of 755 tasks of «Ελληνικά για σας» are marked `[картинка]` (clocks, maps, the metro scheme, photos to label, crossword grids), and many can't be done without the picture. With files attached to the document, the agent could show the picture (or the original PDF page) with the task, and the source PDFs would live next to the banks instead of only on the laptop.
+
+**Use cases:**
+- A bank task marked `[картинка]` shows its picture in chat and on the docs web page, so it can be planned like any other task
+- The agent opens the original PDF page of a task to check the layout or a missed reference
+- Attaching a photo or scan to any other document (plans, notes)
+
+**Depends on:** `docs/functions/docs-spec.md` (implemented)
+
 ## 13-10-26 — Rework life_parts into Values
 
 Rename and rework `life_parts` into `values` — the user's personal values — and make them a first-class, editable entity instead of a read-only tag list.
