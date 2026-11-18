@@ -35,8 +35,8 @@ func (s *IntegrationTestSuite) learningRouter(ctx context.Context) *gin.Engine {
 	r.GET("/web/learning", learning.PlansWebHandler)
 	r.GET("/web/learning/:id", learning.PlanWebHandler)
 	r.GET("/web/learning/:id/exercises", learning.ExercisesWebHandler)
-	r.GET("/web/learning/:id/review", learning.ReviewWebHandler)
-	r.POST("/web/learning/:id/review", learning.RecordReviewWebHandler)
+	r.GET("/web/learning/:id/review/:mode", learning.ReviewWebHandler)
+	r.POST("/web/learning/:id/review/:mode", learning.RecordReviewWebHandler)
 	r.GET("/web/learning/:id/vocabulary", learning.VocabularyWebHandler)
 	r.POST("/web/learning/:id/vocabulary", learning.AddVocabularyWebHandler)
 	r.GET("/web/learning/:id/vocabulary/:word_id", learning.WordWebHandler)
@@ -141,7 +141,26 @@ func (s *IntegrationTestSuite) TestLearningWeb_PlanPage() {
 		assert.Contains(s.T(), html, "Mastered")
 		assert.Contains(s.T(), html, "Average mastery")
 		assert.Contains(s.T(), html, `<div class="webui-stat-value">40%</div>`)
-		assert.Contains(s.T(), html, fmt.Sprintf(`<a role="button" href="/web/learning/%d/review">Review 1 words</a>`, planID))
+		assert.Contains(s.T(), html, "Review 1 words:")
+		for _, mode := range []string{"flashcard", "write_translation", "write_term"} {
+			assert.Contains(s.T(), html, fmt.Sprintf(`href="/web/learning/%d/review/%s"`, planID, mode))
+		}
+		assert.NotContains(s.T(), html, "/review/pairs", "pairs hidden with one due word")
+	})
+
+	s.Run("pairs shown with two due words", func() {
+		s.seedPendingReview(ctx, mastered, learningDay(0))
+		html := learningGet(r, fmt.Sprintf("/web/learning/%d", planID)).Body.String()
+		assert.Contains(s.T(), html, "Review 2 words:")
+		assert.Contains(s.T(), html, fmt.Sprintf(`href="/web/learning/%d/review/pairs"`, planID))
+	})
+
+	s.Run("no mode links when nothing is due", func() {
+		plan := s.seedLearningPlan(ctx, "Greek A2", domain.LearningPlanActive)
+		s.seedPendingReview(ctx, s.seedWord(ctx, plan, "γάλα", "milk"), learningDay(1))
+		html := learningGet(r, fmt.Sprintf("/web/learning/%d", plan)).Body.String()
+		assert.Contains(s.T(), html, "Average mastery")
+		assert.NotContains(s.T(), html, "/review/")
 	})
 
 	s.Run("plan without words shows no word tiles but the links", func() {
@@ -275,37 +294,34 @@ func (s *IntegrationTestSuite) TestLearningWeb_ExerciseHistory() {
 	}
 }
 
-func (s *IntegrationTestSuite) TestLearningWeb_Review() {
+func (s *IntegrationTestSuite) TestLearningWeb_ReviewFlashcard() {
 	ctx := s.Context()
+	now := time.Now()
 	r := s.learningRouter(ctx)
 
 	planID := s.seedLearningPlan(ctx, "Greek A1", domain.LearningPlanActive)
-	water := s.seedWord(ctx, planID, "νερό", "water")
-	_, _, err := learning.EditVocabulary(ctx, nil, learning.EditVocabularyInput{WordID: water, Notes: util.Ptr("neuter")})
-	require.NoError(s.T(), err)
-	bread := s.seedWord(ctx, planID, "ψωμί", "bread")
-	future := s.seedWord(ctx, planID, "μέλλον", "future")
-	done := s.seedWord(ctx, planID, "τέλος", "end")
-
-	s.seedPendingReview(ctx, water, learningDay(-2))
-	s.seedPendingReview(ctx, water, learningDay(0))
-	s.seedPendingReview(ctx, bread, learningDay(-1))
-	s.seedPendingReview(ctx, future, learningDay(1))
-	s.seedScoredReview(ctx, done, 5, time.Now())
-
-	emptyPlan := s.seedLearningPlan(ctx, "Kubernetes", domain.LearningPlanActive)
-
-	otherCtx := s.otherUserContext(ctx)
-	foreign := s.seedLearningPlan(otherCtx, "Other", domain.LearningPlanActive)
+	reviewURL := fmt.Sprintf("/web/learning/%d/review/flashcard", planID)
 
 	s.Run("earliest due review with the number left", func() {
-		w := learningGet(r, fmt.Sprintf("/web/learning/%d/review", planID))
+		plan := s.seedLearningPlan(ctx, "Greek B1", domain.LearningPlanActive)
+		water := s.seedWord(ctx, plan, "νερό", "water")
+		_, _, err := learning.EditVocabulary(ctx, nil, learning.EditVocabularyInput{WordID: water, Notes: util.Ptr("neuter")})
+		require.NoError(s.T(), err)
+		bread := s.seedWord(ctx, plan, "ψωμί", "bread")
+		future := s.seedWord(ctx, plan, "μέλλον", "future")
+		done := s.seedWord(ctx, plan, "τέλος", "end")
+		s.seedPendingReview(ctx, water, learningDay(-2))
+		s.seedPendingReview(ctx, water, learningDay(0))
+		s.seedPendingReview(ctx, bread, learningDay(-1))
+		s.seedPendingReview(ctx, future, learningDay(1))
+		s.seedScoredReview(ctx, done, 5, now)
+
+		w := learningGet(r, fmt.Sprintf("/web/learning/%d/review/flashcard", plan))
 		require.Equal(s.T(), http.StatusOK, w.Code)
 		html := w.Body.String()
 
 		assert.Contains(s.T(), html, "<h2>νερό</h2>")
 		assert.Contains(s.T(), html, "3 left", "a word with two due reviews counts twice")
-		assert.Contains(s.T(), html, "<details>")
 		assert.Contains(s.T(), html, "water")
 		assert.Contains(s.T(), html, "neuter")
 		for _, button := range []string{
@@ -322,22 +338,10 @@ func (s *IntegrationTestSuite) TestLearningWeb_Review() {
 	})
 
 	s.Run("empty state", func() {
-		html := learningGet(r, fmt.Sprintf("/web/learning/%d/review", emptyPlan)).Body.String()
+		html := learningGet(r, reviewURL).Body.String()
 		assert.Contains(s.T(), html, "Nothing to review right now.")
 	})
 
-	s.Run("foreign plan 404s", func() {
-		assert.Equal(s.T(), http.StatusNotFound, learningGet(r, fmt.Sprintf("/web/learning/%d/review", foreign)).Code)
-	})
-}
-
-func (s *IntegrationTestSuite) TestLearningWeb_ReviewSubmit() {
-	ctx := s.Context()
-	now := time.Now()
-	r := s.learningRouter(ctx)
-
-	planID := s.seedLearningPlan(ctx, "Greek A1", domain.LearningPlanActive)
-	reviewURL := fmt.Sprintf("/web/learning/%d/review", planID)
 	submit := func(reviewID int64, score string) *httptest.ResponseRecorder {
 		return learningPost(r, reviewURL, url.Values{"review_id": {fmt.Sprint(reviewID)}, "score": {score}})
 	}
@@ -366,6 +370,7 @@ func (s *IntegrationTestSuite) TestLearningWeb_ReviewSubmit() {
 			require.Len(s.T(), reviews, 3, "earlier reviews kept")
 			assert.Equal(s.T(), review, reviews[0].ID)
 			assert.Equal(s.T(), tt.score, *reviews[0].Score)
+			assert.Equal(s.T(), domain.ReviewModeFlashcard, *reviews[0].Mode)
 			assert.WithinDuration(s.T(), now, *reviews[0].ReviewedAt, time.Minute)
 			assert.Equal(s.T(), tt.wantMastery, s.learningWord(ctx, word).Mastery)
 		})
@@ -390,34 +395,224 @@ func (s *IntegrationTestSuite) TestLearningWeb_ReviewSubmit() {
 			w := submit(tt.reviewID, tt.score)
 			assert.Equal(s.T(), http.StatusBadRequest, w.Code)
 			assert.Contains(s.T(), w.Body.String(), `role="alert"`)
-
-			pending := 0
-			for _, r := range s.wordReviews(ctx, word) {
-				if r.Score == nil {
-					pending++
-				}
-			}
-			assert.Equal(s.T(), 2, pending, "nothing changes")
+			assert.Equal(s.T(), 2, s.pendingReviewCount(ctx, word), "nothing changes")
 		})
 	}
+}
+
+func (s *IntegrationTestSuite) TestLearningWeb_ReviewPairs() {
+	ctx := s.Context()
+	r := s.learningRouter(ctx)
+
+	planID := s.seedLearningPlan(ctx, "Greek A1", domain.LearningPlanActive)
+	pairsURL := fmt.Sprintf("/web/learning/%d/review/pairs", planID)
+
+	terms := []struct{ term, translation string }{
+		{"νερό", "вода"}, {"ψωμί", "хлеб"}, {"γάλα", "молоко"}, {"καφές", "кофе"}, {"τυρί", "сыр"}, {"κρασί", "вино"},
+	}
+	words := make([]int64, len(terms))
+	reviews := make([]int64, len(terms))
+	for i, t := range terms {
+		words[i] = s.seedWord(ctx, planID, t.term, t.translation)
+		reviews[i] = s.seedPendingReview(ctx, words[i], learningDay(-len(terms)+i))
+	}
+	// νερό due twice, and a word sharing a translation with ψωμί
+	second := s.seedPendingReview(ctx, words[0], learningDay(0))
+	twin := s.seedWord(ctx, planID, "άρτος", "хлеб")
+	twinReview := s.seedPendingReview(ctx, twin, learningDay(-5)) // same day as ψωμί, after it
+	s.seedPendingReview(ctx, s.seedWord(ctx, planID, "μέλλον", "будущее"), learningDay(1))
+
+	s.Run("round of up to 5 distinct words with shuffled translations", func() {
+		w := learningGet(r, pairsURL)
+		require.Equal(s.T(), http.StatusOK, w.Code)
+		html := w.Body.String()
+
+		assert.Contains(s.T(), html, "8 left")
+		for i := range 5 {
+			assert.Contains(s.T(), html, fmt.Sprintf(`name="pick_%d"`, reviews[i]))
+			assert.Equal(s.T(), 5, strings.Count(html, fmt.Sprintf(`<option value="%s">`, terms[i].translation)), "each dropdown lists every translation")
+		}
+		assert.NotContains(s.T(), html, "κρασί", "at most 5 words")
+		assert.Contains(s.T(), html, "<script>", "picked translations are marked in the other dropdowns")
+		assert.Contains(s.T(), html, "o.disabled = taken")
+		assert.NotContains(s.T(), html, fmt.Sprintf(`name="pick_%d"`, second), "a word appears once per round")
+		assert.NotContains(s.T(), html, "άρτος", "two words with the same translation not in one round")
+	})
+
+	s.Run("right picks score 4, wrong 1, in one submit", func() {
+		form := url.Values{}
+		for i := range 5 {
+			form.Add("review_id", fmt.Sprint(reviews[i]))
+			form.Set(fmt.Sprintf("pick_%d", reviews[i]), terms[i].translation)
+		}
+		form.Set(fmt.Sprintf("pick_%d", reviews[4]), "вода")
+
+		w := learningPost(r, pairsURL, form)
+		require.Equal(s.T(), http.StatusSeeOther, w.Code)
+		location := w.Header().Get("Location")
+		assert.Equal(s.T(), fmt.Sprintf("%s?last=%d,%d,%d,%d,%d", pairsURL, reviews[0], reviews[1], reviews[2], reviews[3], reviews[4]), location)
+
+		for i := range 5 {
+			got := s.wordReviews(ctx, words[i])
+			var rv *domain.VocabularyReview
+			for j := range got {
+				if got[j].ID == reviews[i] {
+					rv = &got[j]
+				}
+			}
+			require.NotNil(s.T(), rv)
+			want := 4
+			if i == 4 {
+				want = 1
+			}
+			assert.Equal(s.T(), want, *rv.Score, terms[i].term)
+			assert.Equal(s.T(), domain.ReviewModePairs, *rv.Mode)
+		}
+
+		html := learningGet(r, location).Body.String()
+		assert.Contains(s.T(), html, "<strong>νερό</strong> → вода · Right (4)")
+		assert.Contains(s.T(), html, "<strong>τυρί</strong> → сыр · Wrong (1)")
+	})
+
+	s.Run("a missing pick records nothing", func() {
+		form := url.Values{"review_id": {fmt.Sprint(reviews[5]), fmt.Sprint(twinReview)}}
+		form.Set(fmt.Sprintf("pick_%d", reviews[5]), "вино")
+
+		w := learningPost(r, pairsURL, form)
+		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
+		assert.Contains(s.T(), w.Body.String(), "Pick a translation for every word.")
+		assert.Equal(s.T(), 1, s.pendingReviewCount(ctx, words[5]))
+		assert.Equal(s.T(), 1, s.pendingReviewCount(ctx, twin))
+	})
+}
+
+func (s *IntegrationTestSuite) TestLearningWeb_ReviewWrite() {
+	ctx := s.Context()
+	r := s.learningRouter(ctx)
+
+	s.Run("write_translation shows the term, write_term the translation", func() {
+		plan := s.seedLearningPlan(ctx, "Greek B1", domain.LearningPlanActive)
+		s.seedPendingReview(ctx, s.seedWord(ctx, plan, "νερό", "вода"), learningDay(0))
+
+		html := learningGet(r, fmt.Sprintf("/web/learning/%d/review/write_translation", plan)).Body.String()
+		assert.Contains(s.T(), html, "<h2>νερό</h2>")
+		assert.NotContains(s.T(), html, "вода")
+		assert.Contains(s.T(), html, `name="answer"`)
+		assert.Contains(s.T(), html, `value="skip"`)
+
+		html = learningGet(r, fmt.Sprintf("/web/learning/%d/review/write_term", plan)).Body.String()
+		assert.Contains(s.T(), html, "<h2>вода</h2>")
+		assert.NotContains(s.T(), html, "νερό")
+	})
+
+	for _, tt := range []struct {
+		name        string
+		mode        string
+		term        string
+		translation string
+		answer      string
+		skip        bool
+		want        int
+	}{
+		{name: "exact translation", mode: "write_translation", term: "νερό", translation: "вода", answer: " вода ", want: 5},
+		{name: "exact term", mode: "write_term", term: "το νερό", translation: "вода", answer: "το  νερό", want: 5},
+		{name: "other case", mode: "write_translation", term: "σπίτι", translation: "дом", answer: "Дом", want: 4},
+		{name: "missing Greek accent", mode: "write_term", term: "καφές", translation: "кофе", answer: "καφες", want: 3},
+		{name: "accent on the wrong syllable", mode: "write_term", term: "θάλασσα", translation: "море", answer: "θαλάσσα", want: 3},
+		{name: "extra accent in a 3-letter word", mode: "write_term", term: "ναι", translation: "да", answer: "ναί", want: 3},
+		{name: "accent and a typo", mode: "write_term", term: "θάλασσα", translation: "море", answer: "θαλασα", want: 1},
+		{name: "accent with other case", mode: "write_term", term: "Αθήνα", translation: "Афины", answer: "αθήνα", want: 4},
+		{name: "one typo", mode: "write_translation", term: "γάλα", translation: "молоко", answer: "малоко", want: 3},
+		{name: "one typo in a 3-letter word", mode: "write_translation", term: "σπίτι", translation: "дом", answer: "дим", want: 1},
+		{name: "don't know", mode: "write_term", term: "τυρί", translation: "сыр", answer: "τυρί", skip: true, want: 2},
+		{name: "wrong", mode: "write_term", term: "κρασί", translation: "вино", answer: "νερό", want: 1},
+		{name: "any variant", mode: "write_translation", term: "παρακαλώ", translation: "пожалуйста, не за что", answer: "не за что", want: 5},
+		{name: "text in parentheses optional", mode: "write_translation", term: "λογαριασμός", translation: "счёт (в ресторане)", answer: "счёт", want: 5},
+		{name: "ё same as е", mode: "write_translation", term: "λογαριασμός", translation: "счёт", answer: "счет", want: 4},
+	} {
+		s.Run(tt.name, func() {
+			plan := s.seedLearningPlan(ctx, tt.name, domain.LearningPlanActive)
+			word := s.seedWord(ctx, plan, tt.term, tt.translation)
+			review := s.seedPendingReview(ctx, word, learningDay(0))
+			modeURL := fmt.Sprintf("/web/learning/%d/review/%s", plan, tt.mode)
+
+			form := url.Values{"review_id": {fmt.Sprint(review)}, "answer": {tt.answer}, "action": {"check"}}
+			if tt.skip {
+				form.Set("action", "skip")
+			}
+			w := learningPost(r, modeURL, form)
+			require.Equal(s.T(), http.StatusSeeOther, w.Code, w.Body.String())
+			location := w.Header().Get("Location")
+			assert.Equal(s.T(), fmt.Sprintf("%s?last=%d", modeURL, review), location)
+
+			reviews := s.wordReviews(ctx, word)
+			require.Len(s.T(), reviews, 1)
+			assert.Equal(s.T(), tt.want, *reviews[0].Score)
+			assert.Equal(s.T(), domain.VocabularyReviewMode(tt.mode), *reviews[0].Mode)
+
+			html := learningGet(r, location).Body.String()
+			assert.Contains(s.T(), html, "Last answer")
+			assert.Contains(s.T(), html, fmt.Sprintf("(%d)</p>", tt.want))
+			assert.NotContains(s.T(), html, fmt.Sprintf("value=\"%d\"", review), "the checked review is not shown again")
+		})
+	}
+}
+
+func (s *IntegrationTestSuite) TestLearningWeb_ReviewErrors() {
+	ctx := s.Context()
+	r := s.learningRouter(ctx)
+
+	planID := s.seedLearningPlan(ctx, "Greek A1", domain.LearningPlanActive)
+	word := s.seedWord(ctx, planID, "νερό", "вода")
+	s.seedPendingReview(ctx, word, learningDay(0))
 
 	otherPlan := s.seedLearningPlan(ctx, "Greek A2", domain.LearningPlanActive)
-	outside := s.seedPendingReview(ctx, s.seedWord(ctx, otherPlan, "γάλα", "milk"), learningDay(0))
+	outsideWord := s.seedWord(ctx, otherPlan, "γάλα", "молоко")
+	outside := s.seedPendingReview(ctx, outsideWord, learningDay(0))
 
 	otherCtx := s.otherUserContext(ctx)
 	foreignPlan := s.seedLearningPlan(otherCtx, "Other", domain.LearningPlanActive)
-	foreignReview := s.seedPendingReview(otherCtx, s.seedWord(otherCtx, foreignPlan, "x", "y"), learningDay(0))
+	foreignWord := s.seedWord(otherCtx, foreignPlan, "x", "y")
+	foreignReview := s.seedPendingReview(otherCtx, foreignWord, learningDay(0))
 
-	s.Run("review of a word outside the plan 404s", func() {
-		assert.Equal(s.T(), http.StatusNotFound, submit(outside, "5").Code)
+	for _, mode := range []string{"unknown", "exercise"} {
+		s.Run(mode+" mode 404s", func() {
+			assert.Equal(s.T(), http.StatusNotFound, learningGet(r, fmt.Sprintf("/web/learning/%d/review/%s", planID, mode)).Code)
+			w := learningPost(r, fmt.Sprintf("/web/learning/%d/review/%s", planID, mode), url.Values{"review_id": {"1"}, "score": {"5"}})
+			assert.Equal(s.T(), http.StatusNotFound, w.Code)
+		})
+	}
+
+	for _, tt := range []struct {
+		name   string
+		target string
+		review int64
+	}{
+		{name: "review of a word outside the plan", target: fmt.Sprintf("/web/learning/%d/review/write_term", planID), review: outside},
+		{name: "foreign review", target: fmt.Sprintf("/web/learning/%d/review/write_term", planID), review: foreignReview},
+		{name: "foreign plan", target: fmt.Sprintf("/web/learning/%d/review/write_term", foreignPlan), review: foreignReview},
+	} {
+		s.Run(tt.name+" 404s", func() {
+			w := learningPost(r, tt.target, url.Values{"review_id": {fmt.Sprint(tt.review)}, "answer": {"x"}})
+			assert.Equal(s.T(), http.StatusNotFound, w.Code)
+		})
+	}
+	s.Run("foreign plan page 404s", func() {
+		assert.Equal(s.T(), http.StatusNotFound, learningGet(r, fmt.Sprintf("/web/learning/%d/review/flashcard", foreignPlan)).Code)
 	})
-	s.Run("foreign review 404s", func() {
-		assert.Equal(s.T(), http.StatusNotFound, submit(foreignReview, "5").Code)
-	})
-	s.Run("foreign plan 404s", func() {
-		w := learningPost(r, fmt.Sprintf("/web/learning/%d/review", foreignPlan), url.Values{"review_id": {fmt.Sprint(foreignReview)}, "score": {"5"}})
-		assert.Equal(s.T(), http.StatusNotFound, w.Code)
-	})
+
+	assert.Equal(s.T(), 1, s.pendingReviewCount(ctx, outsideWord), "nothing recorded")
+	assert.Equal(s.T(), 1, s.pendingReviewCount(otherCtx, foreignWord), "nothing recorded")
+}
+
+func (s *IntegrationTestSuite) pendingReviewCount(ctx context.Context, wordID int64) int {
+	pending := 0
+	for _, r := range s.wordReviews(ctx, wordID) {
+		if r.Score == nil {
+			pending++
+		}
+	}
+	return pending
 }
 
 func (s *IntegrationTestSuite) TestLearningWeb_VocabularyList() {

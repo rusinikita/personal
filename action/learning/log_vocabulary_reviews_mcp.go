@@ -65,6 +65,7 @@ func LogVocabularyReviews(ctx context.Context, _ *mcp.CallToolRequest, input Log
 			VocabularyID: e.WordID,
 			PlannedFor:   today(now),
 			Score:        util.Ptr(e.Score),
+			Mode:         util.Ptr(domain.ReviewModeExercise),
 			ReviewedAt:   &reviewedAt,
 		}
 	}

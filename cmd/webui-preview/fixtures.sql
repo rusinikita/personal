@@ -221,55 +221,58 @@ INSERT INTO vocabulary (id, user_id, learning_plan_id, skill_id, term, translati
     (13, 1, 3, NULL, 'ταξίδι', 'путешествие', NULL, now() - interval '10 days', now() - interval '10 days'),
     (14, 1, 3, NULL, 'αεροδρόμιο', 'аэропорт', NULL, now() - interval '10 days', now() - interval '10 days');
 
-INSERT INTO vocabulary_reviews (user_id, vocabulary_id, planned_for, score, reviewed_at, created_at) VALUES
+-- mode: how a scored review was done; NULL while pending and for reviews older than the modes
+INSERT INTO vocabulary_reviews (user_id, vocabulary_id, planned_for, score, mode, reviewed_at, created_at) VALUES
     -- νερό: mastered and fresh, next review in a few days
-    (1, 1, pg_temp.learning_day(-14), 5, pg_temp.learning_day(-14) + interval '8 hours', now() - interval '15 days'),
-    (1, 1, pg_temp.learning_day(-10), 5, pg_temp.learning_day(-10) + interval '8 hours', now() - interval '15 days'),
-    (1, 1, pg_temp.learning_day(-6), 5, pg_temp.learning_day(-6) + interval '8 hours', now() - interval '15 days'),
-    (1, 1, pg_temp.learning_day(-2), 5, pg_temp.learning_day(-2) + interval '8 hours', now() - interval '15 days'),
-    (1, 1, pg_temp.learning_day(4), NULL, NULL, now() - interval '2 days'),
+    (1, 1, pg_temp.learning_day(-14), 5, 'flashcard', pg_temp.learning_day(-14) + interval '8 hours', now() - interval '15 days'),
+    (1, 1, pg_temp.learning_day(-10), 5, 'write_translation', pg_temp.learning_day(-10) + interval '8 hours', now() - interval '15 days'),
+    (1, 1, pg_temp.learning_day(-6), 5, 'pairs', pg_temp.learning_day(-6) + interval '8 hours', now() - interval '15 days'),
+    (1, 1, pg_temp.learning_day(-2), 5, 'write_term', pg_temp.learning_day(-2) + interval '8 hours', now() - interval '15 days'),
+    (1, 1, pg_temp.learning_day(4), NULL, NULL, NULL, now() - interval '2 days'),
     -- ψωμί: mastered 51 days ago, slipping; due today
-    (1, 2, pg_temp.learning_day(-57), 5, now() - interval '57 days', now() - interval '58 days'),
-    (1, 2, pg_temp.learning_day(-55), 5, now() - interval '55 days', now() - interval '58 days'),
-    (1, 2, pg_temp.learning_day(-53), 5, now() - interval '53 days', now() - interval '58 days'),
-    (1, 2, pg_temp.learning_day(-51), 5, now() - interval '51 days', now() - interval '58 days'),
-    (1, 2, pg_temp.learning_day(0), NULL, NULL, now() - interval '2 days'),
+    (1, 2, pg_temp.learning_day(-57), 5, NULL, now() - interval '57 days', now() - interval '58 days'),
+    (1, 2, pg_temp.learning_day(-55), 5, NULL, now() - interval '55 days', now() - interval '58 days'),
+    (1, 2, pg_temp.learning_day(-53), 5, NULL, now() - interval '53 days', now() - interval '58 days'),
+    (1, 2, pg_temp.learning_day(-51), 5, NULL, now() - interval '51 days', now() - interval '58 days'),
+    (1, 2, pg_temp.learning_day(0), NULL, NULL, NULL, now() - interval '2 days'),
     -- γάλα: struggling; a missed review and today's one, so it is shown twice
-    (1, 3, pg_temp.learning_day(-12), 5, pg_temp.learning_day(-12) + interval '9 hours', now() - interval '13 days'),
-    (1, 3, pg_temp.learning_day(-8), 3, pg_temp.learning_day(-8) + interval '9 hours', now() - interval '13 days'),
-    (1, 3, pg_temp.learning_day(-4), 2, pg_temp.learning_day(-4) + interval '9 hours', now() - interval '13 days'),
-    (1, 3, pg_temp.learning_day(-2), NULL, NULL, now() - interval '6 days'),
-    (1, 3, pg_temp.learning_day(0), NULL, NULL, now() - interval '6 days'),
-    -- καφές: flashcard plus an indirect review from an exercise answer, next review tomorrow
-    (1, 4, pg_temp.learning_day(-7), 5, pg_temp.learning_day(-7) + interval '9 hours', now() - interval '8 days'),
-    (1, 4, pg_temp.learning_day(-3), 4, pg_temp.learning_day(-3) + interval '10 hours', now() - interval '3 days'),
-    (1, 4, pg_temp.learning_day(1), NULL, NULL, now() - interval '3 days'),
+    (1, 3, pg_temp.learning_day(-12), 5, 'flashcard', pg_temp.learning_day(-12) + interval '9 hours', now() - interval '13 days'),
+    (1, 3, pg_temp.learning_day(-8), 3, 'write_translation', pg_temp.learning_day(-8) + interval '9 hours', now() - interval '13 days'),
+    (1, 3, pg_temp.learning_day(-4), 2, 'pairs', pg_temp.learning_day(-4) + interval '9 hours', now() - interval '13 days'),
+    (1, 3, pg_temp.learning_day(-2), NULL, NULL, NULL, now() - interval '6 days'),
+    (1, 3, pg_temp.learning_day(0), NULL, NULL, NULL, now() - interval '6 days'),
+    -- καφές: a web review plus an indirect one from an exercise answer, next review tomorrow
+    (1, 4, pg_temp.learning_day(-7), 5, 'write_term', pg_temp.learning_day(-7) + interval '9 hours', now() - interval '8 days'),
+    (1, 4, pg_temp.learning_day(-3), 4, 'exercise', pg_temp.learning_day(-3) + interval '10 hours', now() - interval '3 days'),
+    (1, 4, pg_temp.learning_day(1), NULL, NULL, NULL, now() - interval '3 days'),
     -- τυρί: first contact today
-    (1, 5, pg_temp.learning_day(0), NULL, NULL, now() - interval '3 days'),
+    (1, 5, pg_temp.learning_day(0), NULL, NULL, NULL, now() - interval '3 days'),
     -- κρασί: unscheduled, never reviewed
     -- σπίτι: good and recent, next review in a week
-    (1, 7, pg_temp.learning_day(-20), 5, pg_temp.learning_day(-20) + interval '8 hours', now() - interval '21 days'),
-    (1, 7, pg_temp.learning_day(-12), 5, pg_temp.learning_day(-12) + interval '8 hours', now() - interval '21 days'),
-    (1, 7, pg_temp.learning_day(-5), 5, pg_temp.learning_day(-5) + interval '8 hours', now() - interval '21 days'),
-    (1, 7, pg_temp.learning_day(7), NULL, NULL, now() - interval '5 days'),
+    (1, 7, pg_temp.learning_day(-20), 5, 'flashcard', pg_temp.learning_day(-20) + interval '8 hours', now() - interval '21 days'),
+    (1, 7, pg_temp.learning_day(-12), 5, 'write_translation', pg_temp.learning_day(-12) + interval '8 hours', now() - interval '21 days'),
+    (1, 7, pg_temp.learning_day(-5), 5, 'pairs', pg_temp.learning_day(-5) + interval '8 hours', now() - interval '21 days'),
+    (1, 7, pg_temp.learning_day(7), NULL, NULL, NULL, now() - interval '5 days'),
     -- καλημέρα, ευχαριστώ: fully mastered long ago, unscheduled
-    (1, 8, pg_temp.learning_day(-64), 5, now() - interval '64 days', now() - interval '65 days'),
-    (1, 8, pg_temp.learning_day(-60), 5, now() - interval '60 days', now() - interval '65 days'),
-    (1, 8, pg_temp.learning_day(-50), 5, now() - interval '50 days', now() - interval '65 days'),
-    (1, 8, pg_temp.learning_day(-30), 5, now() - interval '30 days', now() - interval '65 days'),
-    (1, 8, pg_temp.learning_day(-10), 5, now() - interval '10 days', now() - interval '65 days'),
-    (1, 9, pg_temp.learning_day(-64), 5, now() - interval '64 days', now() - interval '65 days'),
-    (1, 9, pg_temp.learning_day(-60), 4, now() - interval '60 days', now() - interval '65 days'),
-    (1, 9, pg_temp.learning_day(-40), 5, now() - interval '40 days', now() - interval '65 days'),
-    (1, 9, pg_temp.learning_day(-20), 5, now() - interval '20 days', now() - interval '65 days'),
+    (1, 8, pg_temp.learning_day(-64), 5, NULL, now() - interval '64 days', now() - interval '65 days'),
+    (1, 8, pg_temp.learning_day(-60), 5, NULL, now() - interval '60 days', now() - interval '65 days'),
+    (1, 8, pg_temp.learning_day(-50), 5, NULL, now() - interval '50 days', now() - interval '65 days'),
+    (1, 8, pg_temp.learning_day(-30), 5, NULL, now() - interval '30 days', now() - interval '65 days'),
+    (1, 8, pg_temp.learning_day(-10), 5, 'write_term', now() - interval '10 days', now() - interval '65 days'),
+    (1, 9, pg_temp.learning_day(-64), 5, NULL, now() - interval '64 days', now() - interval '65 days'),
+    (1, 9, pg_temp.learning_day(-60), 4, NULL, now() - interval '60 days', now() - interval '65 days'),
+    (1, 9, pg_temp.learning_day(-40), 5, NULL, now() - interval '40 days', now() - interval '65 days'),
+    (1, 9, pg_temp.learning_day(-20), 5, 'flashcard', now() - interval '20 days', now() - interval '65 days'),
     -- παρακαλώ: guessed wrong once, due tomorrow
-    (1, 10, pg_temp.learning_day(-15), 5, pg_temp.learning_day(-15) + interval '8 hours', now() - interval '16 days'),
-    (1, 10, pg_temp.learning_day(-6), 1, pg_temp.learning_day(-6) + interval '8 hours', now() - interval '16 days'),
-    (1, 10, pg_temp.learning_day(1), NULL, NULL, now() - interval '6 days'),
+    (1, 10, pg_temp.learning_day(-15), 5, 'write_translation', pg_temp.learning_day(-15) + interval '8 hours', now() - interval '16 days'),
+    (1, 10, pg_temp.learning_day(-6), 1, 'pairs', pg_temp.learning_day(-6) + interval '8 hours', now() - interval '16 days'),
+    (1, 10, pg_temp.learning_day(1), NULL, NULL, NULL, now() - interval '6 days'),
+    -- λογαριασμός: first contact today, the fifth word of a pairs round
+    (1, 12, pg_temp.learning_day(0), NULL, NULL, NULL, now() - interval '1 day'),
     -- φοιτητής: missed review two days ago
-    (1, 11, pg_temp.learning_day(-2), NULL, NULL, now() - interval '12 days'),
+    (1, 11, pg_temp.learning_day(-2), NULL, NULL, NULL, now() - interval '12 days'),
     -- Greek A2 (paused)
-    (1, 13, pg_temp.learning_day(-9), 3, pg_temp.learning_day(-9) + interval '9 hours', now() - interval '10 days');
+    (1, 13, pg_temp.learning_day(-9), 3, 'write_term', pg_temp.learning_day(-9) + interval '9 hours', now() - interval '10 days');
 
 
 -- created from the preview's forms don't collide.

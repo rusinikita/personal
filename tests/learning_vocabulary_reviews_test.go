@@ -11,6 +11,7 @@ import (
 
 	"personal/action/learning"
 	"personal/domain"
+	"personal/gateways"
 )
 
 func reviewResultIDs(results []learning.ReviewResult) []int64 {
@@ -46,6 +47,7 @@ func (s *IntegrationTestSuite) TestPlanVocabulary() {
 		for _, r := range reviews {
 			assert.Nil(s.T(), r.Score)
 			assert.Nil(s.T(), r.ReviewedAt)
+			assert.Nil(s.T(), r.Mode, "the mode is picked on the web, not planned")
 		}
 		assert.True(s.T(), learningDay(1).Equal(reviews[0].PlannedFor), "planned at midnight Asia/Nicosia")
 		assert.True(s.T(), learningDay(4).Equal(reviews[1].PlannedFor))
@@ -162,6 +164,8 @@ func (s *IntegrationTestSuite) TestLogVocabularyReviews() {
 		reviews := s.wordReviews(ctx, water)
 		require.Len(s.T(), reviews, 2)
 		assert.WithinDuration(s.T(), now, *reviews[0].ReviewedAt, time.Minute)
+		assert.Equal(s.T(), domain.ReviewModeExercise, *reviews[0].Mode)
+		assert.Equal(s.T(), "exercise", out.Reviews[0].Mode)
 		assert.Equal(s.T(), pending, reviews[1].ID)
 		assert.Nil(s.T(), reviews[1].Score, "pending review of the word untouched")
 	})
@@ -241,6 +245,24 @@ func (s *IntegrationTestSuite) TestListVocabularyReviews() {
 		require.NoError(s.T(), err)
 		assert.Equal(s.T(), "ψωμί", out.Reviews[0].Term)
 		assert.Equal(s.T(), "bread", out.Reviews[0].Translation)
+	})
+
+	s.Run("mode returned", func() {
+		word := s.seedWord(ctx, planID, "τυρί", "cheese")
+		review := s.seedPendingReview(ctx, word, learningDay(0))
+		require.NoError(s.T(), s.Repo().RecordVocabularyReviews(ctx, gateways.UserIDFromContext(ctx), []domain.VocabularyReviewResult{
+			{ReviewID: review, Score: 4, Mode: domain.ReviewModePairs, ReviewedAt: now},
+		}))
+
+		_, out, err := learning.ListVocabularyReviews(ctx, nil, learning.ListVocabularyReviewsInput{LearningPlanID: planID, VocabularyID: &word})
+		require.NoError(s.T(), err)
+		require.Len(s.T(), out.Reviews, 1)
+		assert.Equal(s.T(), "pairs", out.Reviews[0].Mode)
+		assert.Equal(s.T(), 4, *out.Reviews[0].Score)
+
+		_, out, err = learning.ListVocabularyReviews(ctx, nil, learning.ListVocabularyReviewsInput{LearningPlanID: planID, VocabularyID: &bread})
+		require.NoError(s.T(), err)
+		assert.Empty(s.T(), out.Reviews[0].Mode, "reviews done before modes have none")
 	})
 
 	s.Run("another user's plan fails", func() {

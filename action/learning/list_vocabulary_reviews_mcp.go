@@ -16,7 +16,7 @@ var ListVocabularyReviewsMCPDefinition = mcp.Tool{
 		IdempotentHint: true,
 		Title:          "List word reviews",
 	},
-	Description: `List a plan's word reviews with term and translation.
+	Description: `List a plan's word reviews with term, translation and mode (flashcard, pairs, write_translation, write_term, or exercise for indirect ones), so the analysis sees which mode a word failed in.
 
 Use this tool when:
 - Weekly analysis: scored reviews of the week with reviewed_from / reviewed_to (newest first)

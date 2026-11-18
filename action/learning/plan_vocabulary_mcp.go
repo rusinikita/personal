@@ -14,7 +14,7 @@ import (
 var PlanVocabularyMCPDefinition = mcp.Tool{
 	Name:        "plan_vocabulary",
 	Annotations: &mcp.ToolAnnotations{Title: "Plan word reviews"},
-	Description: `Plan word reviews for the coming days, both first contact and repetition. The user reviews them as flashcards on the web. All or nothing.
+	Description: `Plan word reviews for the coming days, both first contact and repetition. The user reviews them on the web in a mode they pick each session (flashcard, pairs, write translation, write term); the mode is not planned. Fill-the-gap practice is a learning exercise in chat instead, scored with log_vocabulary_reviews. All or nothing.
 
 Each entry:
 - word_id: required

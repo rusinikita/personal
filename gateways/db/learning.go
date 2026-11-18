@@ -729,10 +729,10 @@ func (r *repository) CreateVocabularyReviews(ctx context.Context, reviews []doma
 		for _, rv := range reviews {
 			var id int64
 			err := tx.QueryRow(ctx, `
-				INSERT INTO vocabulary_reviews (user_id, vocabulary_id, planned_for, score, reviewed_at, created_at)
-				VALUES ($1, $2, $3, $4, $5, $6)
+				INSERT INTO vocabulary_reviews (user_id, vocabulary_id, planned_for, score, mode, reviewed_at, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)
 				RETURNING id`,
-				rv.UserID, rv.VocabularyID, rv.PlannedFor, rv.Score, rv.ReviewedAt, now,
+				rv.UserID, rv.VocabularyID, rv.PlannedFor, rv.Score, rv.Mode, rv.ReviewedAt, now,
 			).Scan(&id)
 			if err != nil {
 				return err
@@ -752,7 +752,7 @@ func (r *repository) ListVocabularyReviews(ctx context.Context, filter domain.Vo
 	query := applyVocabularyReviewFilter(
 		psql().
 			Select(
-				"r.id", "r.user_id", "r.vocabulary_id", "r.planned_for", "r.score::int", "r.reviewed_at", "r.created_at",
+				"r.id", "r.user_id", "r.vocabulary_id", "r.planned_for", "r.score::int", "r.mode", "r.reviewed_at", "r.created_at",
 				"v.term", "v.translation", "v.notes",
 			).
 			From("vocabulary_reviews r").
@@ -787,7 +787,7 @@ func (r *repository) ListVocabularyReviews(ctx context.Context, filter domain.Vo
 	for rows.Next() {
 		var rv domain.VocabularyReview
 		err := rows.Scan(
-			&rv.ID, &rv.UserID, &rv.VocabularyID, &rv.PlannedFor, &rv.Score, &rv.ReviewedAt, &rv.CreatedAt,
+			&rv.ID, &rv.UserID, &rv.VocabularyID, &rv.PlannedFor, &rv.Score, &rv.Mode, &rv.ReviewedAt, &rv.CreatedAt,
 			&rv.Term, &rv.Translation, &rv.Notes,
 		)
 		if err != nil {
@@ -807,21 +807,24 @@ func (r *repository) CountVocabularyReviews(ctx context.Context, filter domain.V
 	return r.countRows(ctx, query)
 }
 
-func (r *repository) RecordVocabularyReview(ctx context.Context, reviewID int64, userID int64, score int, reviewedAt time.Time) error {
-	result, err := r.db.Exec(ctx, `
-		UPDATE vocabulary_reviews
-		SET score = $1, reviewed_at = $2
-		WHERE id = $3 AND user_id = $4 AND score IS NULL`,
-		score, reviewedAt, reviewID, userID,
-	)
-	if err != nil {
-		return err
-	}
-	if result.RowsAffected() == 0 {
-		return fmt.Errorf("pending vocabulary review not found")
-	}
-
-	return nil
+func (r *repository) RecordVocabularyReviews(ctx context.Context, userID int64, results []domain.VocabularyReviewResult) error {
+	return r.inTx(ctx, func(tx pgx.Tx) error {
+		for _, res := range results {
+			result, err := tx.Exec(ctx, `
+				UPDATE vocabulary_reviews
+				SET score = $1, mode = $2, reviewed_at = $3
+				WHERE id = $4 AND user_id = $5 AND score IS NULL`,
+				res.Score, res.Mode, res.ReviewedAt, res.ReviewID, userID,
+			)
+			if err != nil {
+				return err
+			}
+			if result.RowsAffected() == 0 {
+				return fmt.Errorf("pending vocabulary review not found")
+			}
+		}
+		return nil
+	})
 }
 
 func (r *repository) DeleteVocabularyReviews(ctx context.Context, userID int64, reviewIDs []int64) error {

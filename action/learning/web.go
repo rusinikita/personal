@@ -1,13 +1,15 @@
 // Package learning's web pages: GET /web/learning lists the plans, GET
 // /web/learning/:id is a plan page with its skills and stats, GET
 // /web/learning/:id/exercises is the read-only exercise history, GET/POST
-// /web/learning/:id/review are the flashcards, and the vocabulary routes
+// /web/learning/:id/review/:mode are the word reviews in the mode the user
+// picks (flashcard, pairs, write translation, write term), and the vocabulary routes
 // list, search, add, edit and delete the plan's words.
 package learning
 
 import (
 	"fmt"
 	"html/template"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"slices"
@@ -62,6 +64,7 @@ type planPageData struct {
 	ExerciseTiles template.HTML
 	WordTiles     template.HTML
 	DueWords      int
+	ReviewModes   []modeLink
 	HasWords      bool
 	Skills        template.HTML
 	NoSkills      bool
@@ -95,21 +98,45 @@ type historyCard struct {
 	AnsweredOn string
 }
 
+type modeLink struct {
+	Label string
+	URL   string
+}
+
 type reviewPageData struct {
 	PlanID     int64
+	ModeLabel  string
 	Error      string
+	Results    []reviewOutcome
 	Card       *reviewCard
+	Pairs      []pairRow
+	Options    []string
 	Left       int
 	Buttons    []flashcardButton
 	BackToPlan string
 	ActionURL  string
 }
 
+// reviewCard is one review in flashcard or a write mode; Prompt is the term or, for write_term, the translation.
 type reviewCard struct {
 	ReviewID    int64
-	Term        string
+	Mode        string
+	Prompt      string
 	Translation string
 	Notes       []string
+}
+
+type pairRow struct {
+	ReviewID int64
+	Term     string
+}
+
+// reviewOutcome is the result of a just-checked review, shown above the next card.
+type reviewOutcome struct {
+	Prompt   string
+	Expected string
+	Verdict  string
+	Score    int
 }
 
 type wordFormData struct {
@@ -163,8 +190,8 @@ const pagesSrc = `{{define "lines"}}{{range $i, $line := .}}{{if $i}}<br>{{end}}
 {{.ExerciseTiles}}
 {{if .HasWords}}<h3>Vocabulary</h3>
 {{.WordTiles}}
-<p><a role="button" href="/web/learning/{{.PlanID}}/review">Review {{.DueWords}} words</a></p>
-{{end}}<h3>Skills</h3>
+{{if .ReviewModes}}<p>Review {{.DueWords}} words:{{range .ReviewModes}} <a role="button" href="{{.URL}}">{{.Label}}</a>{{end}}</p>
+{{end}}{{end}}<h3>Skills</h3>
 {{if .NoSkills}}<p>No skills yet.</p>{{else}}{{.Skills}}{{end}}{{end}}
 
 {{define "history"}}<p><a href="{{.BackURL}}">← Plan</a></p>
@@ -189,12 +216,16 @@ const pagesSrc = `{{define "lines"}}{{range $i, $line := .}}{{if $i}}<br>{{end}}
 {{end}}{{with .Pagination}}<p>{{if .PrevURL}}<a href="{{.PrevURL}}">← Newer</a> · {{end}}Page {{.Page}} of {{.TotalPages}}{{if .NextURL}} · <a href="{{.NextURL}}">Older →</a>{{end}}</p>
 {{end}}{{end}}
 
-{{define "review"}}<p><a href="{{.BackToPlan}}">← Plan</a></p>
+{{define "review"}}<p><a href="{{.BackToPlan}}">← Plan</a> · {{.ModeLabel}}</p>
 {{if .Error}}<p role="alert"><mark>{{.Error}}</mark></p>
-{{end}}{{with .Card}}<article>
+{{end}}{{if .Results}}<article>
+<header><small>Last answer</small></header>
+{{range .Results}}<p><strong>{{.Prompt}}</strong> → {{.Expected}} · {{.Verdict}} ({{.Score}})</p>
+{{end}}</article>
+{{end}}{{if .Card}}{{with .Card}}<article>
 <header><small>{{$.Left}} left</small></header>
-<h2>{{.Term}}</h2>
-<details>
+<h2>{{.Prompt}}</h2>
+{{if eq .Mode "flashcard"}}<details>
 <summary>Show answer</summary>
 <p><strong>{{.Translation}}</strong></p>
 {{if .Notes}}<p>{{template "lines" .Notes}}</p>
@@ -203,6 +234,41 @@ const pagesSrc = `{{define "lines"}}{{range $i, $line := .}}{{if $i}}<br>{{end}}
 <div role="group">{{range $.Buttons}}<button type="submit" name="score" value="{{.Score}}">{{.Label}}</button>{{end}}</div>
 </form>
 </details>
+{{else}}<form method="POST" action="{{$.ActionURL}}">
+<input type="hidden" name="review_id" value="{{.ReviewID}}">
+<input type="text" name="answer" autocomplete="off" autocapitalize="off" autofocus aria-label="Answer">
+<div role="group"><button type="submit" name="action" value="check">Check</button><button type="submit" name="action" value="skip" class="secondary">Don&#39;t know</button></div>
+</form>
+{{end}}</article>
+{{end}}{{else if .Pairs}}<article>
+<header><small>{{.Left}} left</small></header>
+<form method="POST" action="{{.ActionURL}}">
+{{range .Pairs}}<input type="hidden" name="review_id" value="{{.ReviewID}}">
+<label>{{.Term}}<select name="pick_{{.ReviewID}}" required>
+<option value="">—</option>
+{{range $.Options}}<option value="{{.}}">{{.}}</option>
+{{end}}</select></label>
+{{end}}<button type="submit">Check</button>
+</form>
+<script>
+(() => {
+  const selects = [...document.currentScript.previousElementSibling.querySelectorAll("select")];
+  const mark = () => {
+    const owners = new Map(selects.filter((s) => s.value).map((s) => [s.value, s]));
+    for (const s of selects) {
+      for (const o of s.options) {
+        if (!o.value) continue;
+        const taken = owners.has(o.value) && owners.get(o.value) !== s;
+        o.disabled = taken;
+        o.textContent = (taken ? "✓ " : "") + o.value;
+      }
+    }
+  };
+  selects.forEach((s) => s.addEventListener("change", mark));
+  window.addEventListener("pageshow", mark);
+  mark();
+})();
+</script>
 </article>
 {{else}}<p>Nothing to review right now.</p>
 {{end}}{{end}}
@@ -492,6 +558,21 @@ func PlanWebHandler(c *gin.Context) {
 		})
 	}
 
+	if voc.Due > 0 {
+		due, err := loadDueReviews(c, db, plan)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "Failed to load reviews: %v", err)
+			return
+		}
+		counts := countDueReviews(due)
+		for _, mode := range domain.WebReviewModes {
+			if mode == domain.ReviewModePairs && counts.PairWords < 2 {
+				continue
+			}
+			data.ReviewModes = append(data.ReviewModes, modeLink{Label: reviewModeLabels[mode], URL: reviewURL(plan.ID, mode)})
+		}
+	}
+
 	writePage(c, http.StatusOK, plan.Name, "planPage", data)
 }
 
@@ -602,72 +683,205 @@ func ExercisesWebHandler(c *gin.Context) {
 	writePage(c, http.StatusOK, plan.Name+" — exercises", "history", data)
 }
 
-// --- GET, POST /web/learning/:id/review ------------------------------------
+// --- GET, POST /web/learning/:id/review/:mode ------------------------------
 
-// ReviewWebHandler renders GET /web/learning/:id/review: the earliest due pending review as a flashcard.
-func ReviewWebHandler(c *gin.Context) {
-	db, plan, ok := loadPlanParam(c)
-	if !ok {
-		return
-	}
-	renderReviewPage(c, db, plan, "")
+// pairsRoundSize is the most words in one pairs round.
+const pairsRoundSize = 5
+
+var reviewModeLabels = map[domain.VocabularyReviewMode]string{
+	domain.ReviewModeFlashcard:        "Flashcards",
+	domain.ReviewModePairs:            "Pairs",
+	domain.ReviewModeWriteTranslation: "Write translation",
+	domain.ReviewModeWriteTerm:        "Write term",
 }
 
-// RecordReviewWebHandler handles POST /web/learning/:id/review: records the
-// posted flashcard score on the posted review, then 303 back to the next card.
-func RecordReviewWebHandler(c *gin.Context) {
-	db, plan, ok := loadPlanParam(c)
-	if !ok {
-		return
-	}
-	ctx := c.Request.Context()
-
-	reviewID, err := strconv.ParseInt(c.PostForm("review_id"), 10, 64)
-	if err != nil {
-		c.String(http.StatusNotFound, "Review not found")
-		return
-	}
-	reviews, err := db.ListVocabularyReviews(ctx, domain.VocabularyReviewFilter{UserID: plan.UserID, LearningPlanID: &plan.ID, IDs: []int64{reviewID}})
-	if err != nil {
-		c.String(http.StatusInternalServerError, "Failed to load review: %v", err)
-		return
-	}
-	if len(reviews) == 0 {
-		c.String(http.StatusNotFound, "Review not found")
-		return
-	}
-	review := reviews[0]
-
-	now := time.Now()
-	score, err := strconv.Atoi(c.PostForm("score"))
-	switch {
-	case err != nil || !slices.Contains(domain.FlashcardScores, score):
-		renderReviewPage(c, db, plan, "Unknown answer button.")
-		return
-	case review.Score != nil:
-		renderReviewPage(c, db, plan, fmt.Sprintf("%q is already reviewed.", review.Term))
-		return
-	case review.PlannedFor.After(now):
-		renderReviewPage(c, db, plan, fmt.Sprintf("%q is not due yet.", review.Term))
-		return
-	}
-
-	if err := db.RecordVocabularyReview(ctx, review.ID, plan.UserID, score, now.UTC()); err != nil {
-		renderReviewPage(c, db, plan, err.Error())
-		return
-	}
-
-	c.Redirect(http.StatusSeeOther, planURL(plan.ID)+"/review")
+// answerVerdicts label typed-answer scores; pairs use only 4 and 1.
+var answerVerdicts = map[int]string{
+	domain.AnswerExact: "Right",
+	domain.AnswerCase:  "Right, mind the case",
+	domain.AnswerTypo:  "Accent or one typo",
+	domain.AnswerEmpty: "Didn't know",
+	domain.AnswerWrong: "Wrong",
 }
 
-func renderReviewPage(c *gin.Context, db gateways.DB, plan *domain.LearningPlan, errMsg string) {
+func reviewURL(planID int64, mode domain.VocabularyReviewMode) string {
+	return fmt.Sprintf("%s/review/%s", planURL(planID), mode)
+}
+
+// loadReviewMode reads the :mode route param, answering 404 itself for an unknown or non-web mode.
+func loadReviewMode(c *gin.Context) (domain.VocabularyReviewMode, bool) {
+	mode := domain.VocabularyReviewMode(c.Param("mode"))
+	if !slices.Contains(domain.WebReviewModes, mode) {
+		c.String(http.StatusNotFound, "Review mode not found")
+		return "", false
+	}
+	return mode, true
+}
+
+func loadDueReviews(c *gin.Context, db gateways.DB, plan *domain.LearningPlan) ([]domain.VocabularyReview, error) {
 	now := time.Now()
-	due, err := db.ListVocabularyReviews(c.Request.Context(), domain.VocabularyReviewFilter{
+	return db.ListVocabularyReviews(c.Request.Context(), domain.VocabularyReviewFilter{
 		UserID:         plan.UserID,
 		LearningPlanID: &plan.ID,
 		Pending:        util.Ptr(true),
 		DueAt:          &now,
 	})
+}
+
+func countDueReviews(due []domain.VocabularyReview) domain.DueReviewCounts {
+	words := map[int64]bool{}
+	for _, r := range due {
+		words[r.VocabularyID] = true
+	}
+	return domain.DueReviewCounts{Total: len(due), PairWords: len(words)}
+}
+
+// pairsRound takes the earliest due reviews of distinct words with distinct translations, at most pairsRoundSize.
+func pairsRound(due []domain.VocabularyReview) []domain.VocabularyReview {
+	words := map[int64]bool{}
+	translations := map[string]bool{}
+	var round []domain.VocabularyReview
+	for _, r := range due {
+		key := strings.ToLower(strings.TrimSpace(r.Translation))
+		if words[r.VocabularyID] || translations[key] {
+			continue
+		}
+		words[r.VocabularyID] = true
+		translations[key] = true
+		round = append(round, r)
+		if len(round) == pairsRoundSize {
+			break
+		}
+	}
+	return round
+}
+
+// reviewPromptAndExpected gives what a review in mode shows and the answer it expects.
+func reviewPromptAndExpected(r domain.VocabularyReview, mode domain.VocabularyReviewMode) (string, string) {
+	if mode == domain.ReviewModeWriteTerm {
+		return r.Translation, r.Term
+	}
+	return r.Term, r.Translation
+}
+
+// ReviewWebHandler renders GET /web/learning/:id/review/:mode: the earliest due reviews in the chosen mode,
+// after the result of the reviews in ?last=.
+func ReviewWebHandler(c *gin.Context) {
+	db, plan, ok := loadPlanParam(c)
+	if !ok {
+		return
+	}
+	mode, ok := loadReviewMode(c)
+	if !ok {
+		return
+	}
+	renderReviewPage(c, db, plan, mode, "")
+}
+
+// RecordReviewWebHandler handles POST /web/learning/:id/review/:mode: checks the posted answers,
+// records score and mode on the posted reviews, then 303 back to the next card with ?last=.
+func RecordReviewWebHandler(c *gin.Context) {
+	db, plan, ok := loadPlanParam(c)
+	if !ok {
+		return
+	}
+	mode, ok := loadReviewMode(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+
+	rawIDs := c.PostFormArray("review_id")
+	if len(rawIDs) == 0 || (mode != domain.ReviewModePairs && len(rawIDs) > 1) || len(rawIDs) > pairsRoundSize {
+		c.String(http.StatusNotFound, "Review not found")
+		return
+	}
+	ids := make([]int64, len(rawIDs))
+	for i, raw := range rawIDs {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || slices.Contains(ids[:i], id) {
+			c.String(http.StatusNotFound, "Review not found")
+			return
+		}
+		ids[i] = id
+	}
+	reviews, err := db.ListVocabularyReviews(ctx, domain.VocabularyReviewFilter{UserID: plan.UserID, LearningPlanID: &plan.ID, IDs: ids})
+	if err != nil {
+		c.String(http.StatusInternalServerError, "Failed to load review: %v", err)
+		return
+	}
+	if len(reviews) != len(ids) {
+		c.String(http.StatusNotFound, "Review not found")
+		return
+	}
+
+	now := time.Now()
+	for _, r := range reviews {
+		switch {
+		case r.Score != nil:
+			renderReviewPage(c, db, plan, mode, fmt.Sprintf("%q is already reviewed.", r.Term))
+			return
+		case r.PlannedFor.After(now):
+			renderReviewPage(c, db, plan, mode, fmt.Sprintf("%q is not due yet.", r.Term))
+			return
+		}
+	}
+
+	results := make([]domain.VocabularyReviewResult, len(reviews))
+	for i, r := range reviews {
+		var score int
+		switch mode {
+		case domain.ReviewModeFlashcard:
+			score, err = strconv.Atoi(c.PostForm("score"))
+			if err != nil || !slices.Contains(domain.FlashcardScores, score) {
+				renderReviewPage(c, db, plan, mode, "Unknown answer button.")
+				return
+			}
+		case domain.ReviewModePairs:
+			pick := strings.TrimSpace(c.PostForm(fmt.Sprintf("pick_%d", r.ID)))
+			if pick == "" {
+				renderReviewPage(c, db, plan, mode, "Pick a translation for every word.")
+				return
+			}
+			score = domain.PairWrongScore
+			if strings.EqualFold(pick, strings.TrimSpace(r.Translation)) {
+				score = domain.PairRightScore
+			}
+		default:
+			answer := c.PostForm("answer")
+			if c.PostForm("action") == "skip" {
+				answer = ""
+			}
+			_, expected := reviewPromptAndExpected(r, mode)
+			score = domain.CheckAnswer(answer, expected)
+		}
+		results[i] = domain.VocabularyReviewResult{ReviewID: r.ID, Score: score, Mode: mode, ReviewedAt: now.UTC()}
+	}
+
+	if err := db.RecordVocabularyReviews(ctx, plan.UserID, results); err != nil {
+		renderReviewPage(c, db, plan, mode, err.Error())
+		return
+	}
+
+	target := reviewURL(plan.ID, mode)
+	if mode != domain.ReviewModeFlashcard {
+		last := make([]string, len(ids))
+		for i, id := range ids {
+			last[i] = strconv.FormatInt(id, 10)
+		}
+		target += "?last=" + strings.Join(last, ",")
+	}
+	c.Redirect(http.StatusSeeOther, target)
+}
+
+func renderReviewPage(c *gin.Context, db gateways.DB, plan *domain.LearningPlan, mode domain.VocabularyReviewMode, errMsg string) {
+	due, err := loadDueReviews(c, db, plan)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "Failed to load reviews: %v", err)
+		return
+	}
+
+	results, err := lastReviewOutcomes(c, db, plan)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load reviews: %v", err)
 		return
@@ -675,16 +889,28 @@ func renderReviewPage(c *gin.Context, db gateways.DB, plan *domain.LearningPlan,
 
 	data := reviewPageData{
 		PlanID:     plan.ID,
+		ModeLabel:  reviewModeLabels[mode],
 		Error:      errMsg,
+		Results:    results,
 		Left:       len(due),
 		Buttons:    flashcardButtons,
 		BackToPlan: planURL(plan.ID),
-		ActionURL:  planURL(plan.ID) + "/review",
+		ActionURL:  reviewURL(plan.ID, mode),
 	}
-	if len(due) > 0 {
+	switch {
+	case mode == domain.ReviewModePairs:
+		if round := pairsRound(due); len(round) >= 2 {
+			for _, r := range round {
+				data.Pairs = append(data.Pairs, pairRow{ReviewID: r.ID, Term: r.Term})
+				data.Options = append(data.Options, r.Translation)
+			}
+			rand.Shuffle(len(data.Options), func(i, j int) { data.Options[i], data.Options[j] = data.Options[j], data.Options[i] })
+		}
+	case len(due) > 0:
 		r := due[0]
-		data.Card = &reviewCard{ReviewID: r.ID, Term: r.Term, Translation: r.Translation}
-		if r.Notes != nil {
+		prompt, _ := reviewPromptAndExpected(r, mode)
+		data.Card = &reviewCard{ReviewID: r.ID, Mode: string(mode), Prompt: prompt, Translation: r.Translation}
+		if mode == domain.ReviewModeFlashcard && r.Notes != nil {
 			data.Card.Notes = splitLines(*r.Notes)
 		}
 	}
@@ -694,6 +920,40 @@ func renderReviewPage(c *gin.Context, db gateways.DB, plan *domain.LearningPlan,
 		status = http.StatusBadRequest
 	}
 	writePage(c, status, plan.Name+" — review", "review", data)
+}
+
+// lastReviewOutcomes loads the scored reviews of ?last= in the plan; flashcard and unknown ids are skipped.
+func lastReviewOutcomes(c *gin.Context, db gateways.DB, plan *domain.LearningPlan) ([]reviewOutcome, error) {
+	var ids []int64
+	for _, raw := range strings.Split(c.Query("last"), ",") {
+		if id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 || len(ids) > pairsRoundSize {
+		return nil, nil
+	}
+
+	reviews, err := db.ListVocabularyReviews(c.Request.Context(), domain.VocabularyReviewFilter{
+		UserID: plan.UserID, LearningPlanID: &plan.ID, IDs: ids, Pending: util.Ptr(false),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var outcomes []reviewOutcome
+	for _, r := range reviews {
+		if r.Mode == nil || *r.Mode == domain.ReviewModeFlashcard || r.Score == nil {
+			continue
+		}
+		prompt, expected := reviewPromptAndExpected(r, *r.Mode)
+		verdict := answerVerdicts[*r.Score]
+		if *r.Mode == domain.ReviewModePairs && *r.Score == domain.PairRightScore {
+			verdict = answerVerdicts[domain.AnswerExact]
+		}
+		outcomes = append(outcomes, reviewOutcome{Prompt: prompt, Expected: expected, Verdict: verdict, Score: *r.Score})
+	}
+	return outcomes, nil
 }
 
 // --- GET, POST /web/learning/:id/vocabulary --------------------------------

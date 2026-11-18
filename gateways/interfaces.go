@@ -162,9 +162,9 @@ type DB interface {
 	// Vocabulary reviews
 	CreateVocabularyReviews(ctx context.Context, reviews []domain.VocabularyReview) ([]int64, error) // one transaction; pending ones from plan_vocabulary, done ones from log_vocabulary_reviews
 	ListVocabularyReviews(ctx context.Context, filter domain.VocabularyReviewFilter) ([]domain.VocabularyReview, error)
-	CountVocabularyReviews(ctx context.Context, filter domain.VocabularyReviewFilter) (int, error)                   // ignores Limit and Offset
-	RecordVocabularyReview(ctx context.Context, reviewID int64, userID int64, score int, reviewedAt time.Time) error // pending only
-	DeleteVocabularyReviews(ctx context.Context, userID int64, reviewIDs []int64) error                              // one transaction; pending only
+	CountVocabularyReviews(ctx context.Context, filter domain.VocabularyReviewFilter) (int, error)            // ignores Limit and Offset
+	RecordVocabularyReviews(ctx context.Context, userID int64, results []domain.VocabularyReviewResult) error // one transaction; pending only
+	DeleteVocabularyReviews(ctx context.Context, userID int64, reviewIDs []int64) error                       // one transaction; pending only
 
 	// Achievements tracking methods (see docs/functions/achievements-spec.md)
 

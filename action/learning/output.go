@@ -85,6 +85,7 @@ type ReviewResult struct {
 	Translation  string `json:"translation" jsonschema:"Translation"`
 	PlannedFor   string `json:"planned_for" jsonschema:"Planned day, YYYY-MM-DD"`
 	Score        *int   `json:"score,omitempty" jsonschema:"1-5; empty while pending"`
+	Mode         string `json:"mode,omitempty" jsonschema:"How the review was done: flashcard, pairs, write_translation, write_term or exercise; empty while pending and for reviews done before modes"`
 	ReviewedAt   string `json:"reviewed_at,omitempty" jsonschema:"ISO8601; empty while pending"`
 }
 
@@ -183,6 +184,7 @@ func reviewToResult(r domain.VocabularyReview) ReviewResult {
 		Translation:  r.Translation,
 		PlannedFor:   formatDay(r.PlannedFor),
 		Score:        r.Score,
+		Mode:         reviewMode(r.Mode),
 		ReviewedAt:   formatTime(r.ReviewedAt),
 	}
 }
@@ -200,4 +202,11 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+func reviewMode(m *domain.VocabularyReviewMode) string {
+	if m == nil {
+		return ""
+	}
+	return string(*m)
 }

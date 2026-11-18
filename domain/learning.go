@@ -2,7 +2,14 @@ package domain
 
 import (
 	"math"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // LearningPlanStatus is the lifecycle state of a learning plan (see
@@ -32,6 +39,20 @@ var MasterySteps = map[int]int{5: 20, 4: 10, 3: 0, 2: -10, 1: -20}
 
 // FlashcardScores are the scores the web flashcard buttons post
 var FlashcardScores = []int{5, 3, 2, 1}
+
+// VocabularyReviewMode is how a review was done; NULL on pending reviews and on reviews done before modes
+type VocabularyReviewMode string
+
+const (
+	ReviewModeFlashcard        VocabularyReviewMode = "flashcard"
+	ReviewModePairs            VocabularyReviewMode = "pairs"
+	ReviewModeWriteTranslation VocabularyReviewMode = "write_translation"
+	ReviewModeWriteTerm        VocabularyReviewMode = "write_term"
+	ReviewModeExercise         VocabularyReviewMode = "exercise" // log_vocabulary_reviews only
+)
+
+// WebReviewModes are the modes the user can pick on the plan page, in display order
+var WebReviewModes = []VocabularyReviewMode{ReviewModeFlashcard, ReviewModePairs, ReviewModeWriteTranslation, ReviewModeWriteTerm}
 
 const (
 	// MasteredThreshold is the effective mastery from which an item counts as mastered.
@@ -120,13 +141,14 @@ type VocabularyWord struct {
 }
 
 type VocabularyReview struct {
-	ID           int64      `json:"id" db:"id"`
-	UserID       int64      `json:"-" db:"user_id"`
-	VocabularyID int64      `json:"vocabulary_id" db:"vocabulary_id"`
-	PlannedFor   time.Time  `json:"planned_for" db:"planned_for"`
-	Score        *int       `json:"score,omitempty" db:"score" jsonschema:"1-5; empty while pending"`
-	ReviewedAt   *time.Time `json:"reviewed_at,omitempty" db:"reviewed_at"`
-	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
+	ID           int64                 `json:"id" db:"id"`
+	UserID       int64                 `json:"-" db:"user_id"`
+	VocabularyID int64                 `json:"vocabulary_id" db:"vocabulary_id"`
+	PlannedFor   time.Time             `json:"planned_for" db:"planned_for"`
+	Score        *int                  `json:"score,omitempty" db:"score" jsonschema:"1-5; empty while pending"`
+	Mode         *VocabularyReviewMode `json:"mode,omitempty" db:"mode" jsonschema:"How the review was done; empty while pending"`
+	ReviewedAt   *time.Time            `json:"reviewed_at,omitempty" db:"reviewed_at"`
+	CreatedAt    time.Time             `json:"created_at" db:"created_at"`
 	// Read-only, joined from vocabulary
 	Term        string  `json:"term" db:"term"`
 	Translation string  `json:"translation" db:"translation"`
@@ -233,10 +255,135 @@ type VocabularyReviewFilter struct {
 	Offset         int
 }
 
+// VocabularyReviewResult is the outcome of one pending review done on the web
+type VocabularyReviewResult struct {
+	ReviewID   int64
+	Score      int
+	Mode       VocabularyReviewMode
+	ReviewedAt time.Time
+}
+
+// DueReviewCounts is what the plan page shows next to each mode, computed by the action from due reviews
+type DueReviewCounts struct {
+	Total     int // every due review: flashcard, write_translation, write_term
+	PairWords int // distinct words among due reviews; pairs needs 2+
+}
+
 // LearningExerciseReview is the agent's result for one answered exercise
 type LearningExerciseReview struct {
 	ExerciseID int64
 	Score      int
 	Note       *string
 	ReviewedAt time.Time
+}
+
+// Typed answer scores, see CheckAnswer
+const (
+	AnswerExact  = 5
+	AnswerCase   = 4
+	AnswerAccent = 3
+	AnswerTypo   = 3
+	AnswerEmpty  = 2
+	AnswerWrong  = 1
+	// typoMinLetters is the shortest expected value a one-letter typo is forgiven in
+	typoMinLetters = 4
+)
+
+// Pairs scores: a right pick and a wrong one
+const (
+	PairRightScore = 4
+	PairWrongScore = 1
+)
+
+var parenGroup = regexp.MustCompile(`\([^)]*\)`)
+
+// CheckAnswer scores a typed answer against the expected value: exact 5, differing only
+// in letter case (or ё/е) 4, right letters with a missing, extra or misplaced accent 3,
+// one typo in a 4+ letter value 3, empty 2, anything else 1.
+// Spaces are trimmed and collapsed, text in parentheses is optional, and an expected
+// value with "," or ";" holds several variants, the best one counting.
+func CheckAnswer(answer string, expected string) int {
+	answer = collapseSpaces(answer)
+	if answer == "" {
+		return AnswerEmpty
+	}
+	foldedAnswer := foldAnswer(answer)
+
+	best := AnswerWrong
+	for _, candidate := range answerVariants(expected) {
+		var score int
+		switch {
+		case answer == candidate:
+			score = AnswerExact
+		case foldedAnswer == foldAnswer(candidate):
+			score = AnswerCase
+		case stripAccents(foldedAnswer) == stripAccents(foldAnswer(candidate)):
+			score = AnswerAccent
+		case utf8.RuneCountInString(candidate) >= typoMinLetters && withinOneEdit([]rune(foldedAnswer), []rune(foldAnswer(candidate))):
+			score = AnswerTypo
+		default:
+			score = AnswerWrong
+		}
+		best = max(best, score)
+	}
+	return best
+}
+
+// answerVariants splits expected into its accepted variants, each with and without its parenthesized text.
+func answerVariants(expected string) []string {
+	var variants []string
+	for _, form := range []string{
+		parenGroup.ReplaceAllString(expected, ""),
+		strings.NewReplacer("(", "", ")", "").Replace(expected),
+	} {
+		for _, v := range strings.FieldsFunc(form, func(r rune) bool { return r == ',' || r == ';' }) {
+			if v = collapseSpaces(v); v != "" && !slices.Contains(variants, v) {
+				variants = append(variants, v)
+			}
+		}
+	}
+	return variants
+}
+
+func collapseSpaces(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// stripAccents drops accents (Greek tonos, dialytika), keeping the breve, so й stays a letter of its own.
+func stripAccents(s string) string {
+	var b strings.Builder
+	for _, r := range norm.NFD.String(s) {
+		if unicode.Is(unicode.Mn, r) && r != '\u0306' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return norm.NFC.String(b.String())
+}
+
+// foldAnswer lowercases s and treats ё as е. Accents are kept: right letters with
+// a missing or wrong accent score AnswerAccent, see CheckAnswer.
+func foldAnswer(s string) string {
+	return strings.ReplaceAll(norm.NFC.String(strings.ToLower(s)), "ё", "е")
+}
+
+// withinOneEdit reports whether a and b differ by at most one added, missing or changed letter.
+func withinOneEdit(a, b []rune) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if len(b)-len(a) > 1 {
+		return false
+	}
+	i := 0
+	for i < len(a) && a[i] == b[i] {
+		i++
+	}
+	if i == len(a) {
+		return true
+	}
+	if len(a) == len(b) {
+		return slices.Equal(a[i+1:], b[i+1:])
+	}
+	return slices.Equal(a[i:], b[i+1:])
 }

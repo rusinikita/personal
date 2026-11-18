@@ -4,28 +4,6 @@ List of ideas for future work. Each idea must be turned into a feature document 
 
 Each item is headed by the date it was added (DD-MM-YY), not a sequence number — that way removing a done item never forces renumbering the rest. When one item depends on another, reference it by date + title. Items are listed in rough priority order (top = next), not by date.
 
-## 02-11-26 — Learning: active word review modes instead of plain flashcards
-
-Today a word review on `/web/learning/:id/review` is a flashcard: the user sees the term, opens the answer and grades themselves with one of four buttons. Replace it with review modes where the user produces or picks the answer and the app checks it and sets the score:
-
-- **Match pairs**: several due words at once, each term matched to its translation from a shuffled list (a dropdown per term, no JS)
-- **Type the translation**: term shown, the user types the translation
-- **Type the term**: translation shown, the user types the term (production, harder)
-- **Fill the gap**: a sentence with the word left out, the user types the missing form
-
-Each mode is a different kind of practice, so the review keeps its mode, and the score comes from the check (e.g. exact → 5, right apart from an accent or letter case → 4, wrong → 1), not from self-grading. Mastery and the weekly cycle stay as they are.
-
-Open questions for the feature document: who picks the mode (the agent at `plan_vocabulary`, or a rule like recognition modes for new words and production modes for strong ones); where gap sentences come from (written by the agent when planning, per review, or stored as word examples); how strict the check is for Greek accents and for answers with several valid translations; whether the flashcard stays as one of the modes.
-
-**Why:** a self-graded flashcard is passive recognition and easy to overrate; typing or picking the answer is active recall, closer to real use, and it gives honest scores, so mastery means more.
-
-**Use cases:**
-- New words: match pairs and type the translation, to learn to recognize them
-- Words the user knows: type the term from the translation, fill the gap in a sentence
-- Weekly analysis: the agent sees which mode a word failed in, not only that it failed
-
-**Depends on:** `docs/functions/learning-spec.md` (implemented)
-
 ## 02-11-26 — Learning: pronunciation audio for words
 
 A play button next to a word on the flashcard / review page, the vocabulary list and the word page, so the user hears how the term is pronounced (mainly Greek; terms of a plan without a language, like Kubernetes, have no audio).
@@ -44,7 +22,7 @@ Open questions: which language a plan's terms are in (a `language` field on the 
 - Replay a word in the vocabulary list before speaking practice
 - A future "listen and type the word" review mode
 
-**Depends on:** `docs/functions/learning-spec.md` (implemented); related to 02-11-26 — Learning: active word review modes instead of plain flashcards (a listening mode)
+**Depends on:** `docs/functions/learning-spec.md` (implemented); related to the word review modes in `docs/functions/learning-spec.md` (a listening mode)
 
 ## 23-09-26 — Enforce activity/achievement limits in create_activity / create_achievement
 

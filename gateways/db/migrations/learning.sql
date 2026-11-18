@@ -53,3 +53,7 @@ CREATE TABLE IF NOT EXISTS vocabulary_reviews (
     reviewed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- review modes; rows done before them keep mode NULL
+ALTER TABLE vocabulary_reviews ADD COLUMN IF NOT EXISTS mode VARCHAR(20)
+    CHECK (mode IN ('flashcard', 'pairs', 'write_translation', 'write_term', 'exercise'));

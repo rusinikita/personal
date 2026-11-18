@@ -343,7 +343,7 @@ func (s *IntegrationTestSuite) TestWordMastery() {
 	s.Run("flashcard and indirect scores counted together in reviewed_at order", func() {
 		word := s.seedWord(ctx, planID, "mixed", "x")
 		flashcard := s.seedPendingReview(ctx, word, learningDay(0))
-		require.NoError(s.T(), s.Repo().RecordVocabularyReview(ctx, flashcard, gateways.UserIDFromContext(ctx), 1, now.Add(-time.Hour)))
+		require.NoError(s.T(), s.Repo().RecordVocabularyReviews(ctx, gateways.UserIDFromContext(ctx), []domain.VocabularyReviewResult{{ReviewID: flashcard, Score: 1, Mode: domain.ReviewModeFlashcard, ReviewedAt: now.Add(-time.Hour)}}))
 		s.seedScoredReview(ctx, word, 5, now.Add(-2*time.Hour))
 
 		// 5 then 1 → 0; the reverse order would give 20
