@@ -109,7 +109,11 @@ func issueTokens(c *gin.Context, clientID string, userID int64, resource string,
 	ctx := c.Request.Context()
 	db := gateways.DBFromContext(ctx)
 
-	user := findUserByID(userID)
+	user, err := db.GetUser(ctx, domain.UserFilter{ID: userID})
+	if err != nil {
+		tokenError(c, http.StatusInternalServerError, "server_error", "failed to load user")
+		return
+	}
 	if user == nil {
 		tokenError(c, http.StatusBadRequest, "invalid_grant", "user no longer exists")
 		return
@@ -118,7 +122,7 @@ func issueTokens(c *gin.Context, clientID string, userID int64, resource string,
 	now := time.Now()
 	claims := &Claims{
 		UserID:   user.ID,
-		UserName: user.UserName,
+		UserName: user.Name,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    BaseAuthURL,
 			Subject:   strconv.FormatInt(user.ID, 10),

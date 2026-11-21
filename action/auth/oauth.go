@@ -1,17 +1,19 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
 
+	"personal/domain"
 	"personal/gateways"
 )
 
@@ -26,12 +28,9 @@ const (
 
 var BaseAuthURL = "http://localhost:8081"
 
-var (
-	users     []User
-	jwtSecret []byte
-)
+var jwtSecret []byte
 
-// InitializeAuth initializes users and JWT secret from environment variables.
+// InitializeAuth initializes the JWT secret and base URL from environment variables.
 // This function must be called before using any OAuth functionality.
 func InitializeAuth() {
 	BaseAuthURL = os.Getenv("BASE_URL")
@@ -39,53 +38,11 @@ func InitializeAuth() {
 		log.Fatal("BASE_URL environment variable not set")
 	}
 
-	usersEnv := os.Getenv("USERS")
-	if usersEnv == "" {
-		log.Fatal("USERS environment variable not set")
-	}
-
-	var err error
-	users, err = parseUsers(usersEnv)
-	if err != nil {
-		log.Fatalf("Failed to parse USERS: %v", err)
-	}
-
 	jwtSecretEnv := os.Getenv("JWT_SECRET")
 	if jwtSecretEnv == "" {
 		log.Fatal("JWT_SECRET environment variable not set")
 	}
 	jwtSecret = []byte(jwtSecretEnv)
-}
-
-// parseUsers parses the USERS environment variable into a slice of User structs.
-// Expected format: "ID:USERNAME:PASSWORD;ID:USERNAME:PASSWORD"
-func parseUsers(usersEnv string) ([]User, error) {
-	if usersEnv == "" {
-		return nil, fmt.Errorf("USERS environment variable is empty")
-	}
-
-	userStrings := strings.Split(usersEnv, ";")
-	users := make([]User, 0, len(userStrings))
-
-	for _, userString := range userStrings {
-		parts := strings.Split(userString, ":")
-		if len(parts) != 3 {
-			return nil, fmt.Errorf("invalid user format: %s (expected ID:USERNAME:PASSWORD)", userString)
-		}
-
-		id, err := strconv.ParseInt(parts[0], 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("invalid user ID in %s: %w", userString, err)
-		}
-
-		users = append(users, User{
-			ID:       id,
-			UserName: parts[1],
-			Password: parts[2],
-		})
-	}
-
-	return users, nil
 }
 
 // MCPResourceURL is the protected resource: the audience of every access token.
@@ -107,33 +64,25 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
-// User represents a login credential, loaded from the USERS env var.
-type User struct {
-	ID       int64  `json:"id"`
-	UserName string `json:"username"`
-	Password string `json:"password"`
-}
-
-// authenticateUser returns the matching User for a username/password pair
-// from the USERS-env-loaded store, or nil if none match. Shared by the
-// OAuth authorization-code flow and the web session login flow.
-func authenticateUser(username, password string) *User {
-	for i := range users {
-		if users[i].UserName == username && users[i].Password == password {
-			return &users[i]
-		}
+// authenticateUser returns the user from the users table whose name and
+// bcrypt password hash match, or nil if none match. Shared by the OAuth
+// authorization-code flow and the web session login flow.
+func authenticateUser(ctx context.Context, username, password string) (*domain.User, error) {
+	db := gateways.DBFromContext(ctx)
+	if db == nil {
+		return nil, fmt.Errorf("database not available in context")
 	}
-	return nil
-}
-
-// findUserByID looks up a user by ID, or nil if none match.
-func findUserByID(id int64) *User {
-	for i := range users {
-		if users[i].ID == id {
-			return &users[i]
-		}
+	if username == "" {
+		return nil, nil
 	}
-	return nil
+	user, err := db.GetUser(ctx, domain.UserFilter{Name: username})
+	if err != nil || user == nil {
+		return nil, err
+	}
+	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) != nil {
+		return nil, nil
+	}
+	return user, nil
 }
 
 // authorizationServerMetadata is the RFC 8414 document.

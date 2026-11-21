@@ -13,6 +13,7 @@ import (
 	"personal/action/ideas"
 	"personal/action/learning"
 	"personal/action/money"
+	"personal/action/profile"
 	"personal/action/progress"
 	"personal/action/telegram"
 	"personal/action/workout"
@@ -128,6 +129,10 @@ func Server(db gateways.DB, tg gateways.Telegram) *mcp.Server {
 	mcp.AddTool(server, &docs.EditDocChunkMCPDefinition, docs.EditDocChunk)
 	mcp.AddTool(server, &docs.RevertDocChunkMCPDefinition, docs.RevertDocChunk)
 	mcp.AddTool(server, &docs.DeleteDocChunkMCPDefinition, docs.DeleteDocChunk)
+
+	// Profile
+	mcp.AddTool(server, &profile.GetProfileMCPDefinition, profile.GetProfile)
+	mcp.AddTool(server, &profile.EditProfileMCPDefinition, profile.EditProfile)
 
 	// Learning
 	mcp.AddTool(server, &learning.CreateLearningPlanMCPDefinition, learning.CreateLearningPlan)

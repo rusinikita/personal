@@ -16,6 +16,7 @@ import (
 	"personal/action/ideas"
 	"personal/action/learning"
 	"personal/action/money"
+	"personal/action/profile"
 	"personal/action/progress"
 	"personal/action/webui"
 	"personal/action/workout"
@@ -41,7 +42,7 @@ func Register(router gin.IRouter, db gateways.DB, authDisabled bool) {
 	router.GET("/web/", redirectToDesignSystem)
 
 	router.GET("/web/login", auth.WebLoginPageHandler)
-	router.POST("/web/login", auth.WebLoginHandler)
+	router.POST("/web/login", dbMiddleware(db), auth.WebLoginHandler)
 	router.GET("/web/logout", auth.WebLogoutHandler)
 
 	router.GET("/web/progress", dbMiddleware(db), progress.DashboardWebHandler)
@@ -127,6 +128,10 @@ func Register(router gin.IRouter, db gateways.DB, authDisabled bool) {
 	router.GET("/web/learning/:id/vocabulary/:word_id", webAuth, dbMiddleware(db), learning.WordWebHandler)
 	router.POST("/web/learning/:id/vocabulary/:word_id", webAuth, dbMiddleware(db), learning.EditWordWebHandler)
 	router.POST("/web/learning/:id/vocabulary/:word_id/delete", webAuth, dbMiddleware(db), learning.DeleteWordWebHandler)
+
+	// Profile — the user's settings, linked from the shell's user menu.
+	router.GET("/web/profile", webAuth, dbMiddleware(db), profile.ProfileWebHandler)
+	router.POST("/web/profile", webAuth, dbMiddleware(db), profile.SaveProfileWebHandler)
 
 	// Money CSV import — protected by the shared web session cookie.
 	moneyImport := router.Group("/money", webAuth, dbMiddleware(db))

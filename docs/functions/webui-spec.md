@@ -375,7 +375,7 @@ The handler itself only builds fixture data and calls the render functions below
 Everything else is a Go function, not a route — called from other subdomains' handlers to build their pages:
 
 ### `webui.RenderPage(w io.Writer, data PageData) error`
-Executes the shared shell template (head/nav/footer + design tokens, light/dark via `prefers-color-scheme`) with `data.Content` dropped into the content slot. When `data.UserName` is set, the header also renders it as a `<details class="dropdown">` menu (Pico CSS's built-in disclosure pattern, no custom JS) containing one item: a "Logout" link to `GET /web/logout` (see `auth-spec.md`). Used by every `/web/*` handler, including the demo page above.
+Executes the shared shell template (head/nav/footer + design tokens, light/dark via `prefers-color-scheme`) with `data.Content` dropped into the content slot. When `data.UserName` is set, the header also renders it as a `<details class="dropdown">` menu (Pico CSS's built-in disclosure pattern, no custom JS) containing two items: a "Profile" link to `GET /web/profile` (see `profile-spec.md`) and a "Logout" link to `GET /web/logout` (see `auth-spec.md`). Used by every `/web/*` handler, including the demo page above.
 
 When `data.Content` contains a diagram block (`<pre class="mermaid">`, see `RenderMarkdown`), the shell also loads Mermaid from the CDN (`mermaid@11`) and starts it with an inline script: `securityLevel: "strict"`, theme `dark` or `default` by `prefers-color-scheme`, diagrams drawn once the page has loaded. Mermaid replaces each block with an SVG in the browser, which changes the height of the page after the browser has already scrolled to the URL's anchor; so when the URL has an anchor, the script scrolls to its element again after the diagrams are drawn. A diagram with a syntax error shows Mermaid's own error block in its place. A page with no diagram block loads neither the script nor the init.
 
@@ -432,7 +432,7 @@ In `tests/webui_design_system_test.go`:
 
 In `tests/webui_user_menu_test.go`:
 
-- `TestRenderPage_*`: user name set, shows dropdown with logout link; user name empty, hides dropdown; user name containing markup, is escaped
+- `TestRenderPage_*`: user name set, shows dropdown with profile and logout links; user name empty, hides dropdown; user name containing markup, is escaped
 - `TestDesignSystem_*`: shows logged in user dropdown
 
 In `tests/webui_markdown_test.go`:
@@ -443,6 +443,7 @@ In `tests/webui_markdown_test.go`:
 
 ## Changelog
 
+- **21-11-26** — user menu gets a "Profile" link to `/web/profile` (HTTP Handlers, E2E Tests)
 - **02-11-26** — «Learning» nav item and the `action/learning` handlers as a consumer (C4 Context Diagram)
 - **17-10-26** — `personaldocs` renamed to `docs` and the embedded docs pages removed: one Docs handler group renders chunks through `RenderMarkdownWithHeadings` (C4 Context Diagram, Go Code Structure, HTTP Handlers)
 - **09-10-26** — diagram zoom is done by svg-pan-zoom (its own control icons, drag to move) instead of hand-written buttons; `RenderMarkdown` output is back to a plain `<pre class="mermaid">` (Overview, Architecture Diagrams, Go Code Structure, HTTP Handlers, E2E Tests)

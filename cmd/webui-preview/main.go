@@ -3,8 +3,9 @@
 // eyeballed in a browser without the production database or Telegram
 // credentials the full app (main.go) requires. Migrations and fixtures.sql are
 // applied once and cached as a template snapshot; every start restores it.
-// Auth still runs for real: set USERS and JWT_SECRET (e.g. in .env.local) the
-// same way main.go requires, unless AUTH_DISABLED is set.
+// Auth still runs for real against the fixture user (login preview / preview):
+// set JWT_SECRET (e.g. in .env.local) the same way main.go requires, unless
+// AUTH_DISABLED is set.
 package main
 
 import (

@@ -26,7 +26,7 @@ Open questions: which language a plan's terms are in (a `language` field on the 
 
 ## 23-09-26 — Enforce activity/achievement limits in create_activity / create_achievement
 
-Check the WIP limit (max 6 active activities total, max 3 per `progress_type`) in `create_activity`, and the max-6 cap in `create_achievement`, instead of leaving both counts to be tallied by hand at each weekly review.
+Check the WIP limit (max 6 active activities total, max 3 per `progress_type`) in `create_activity`, and the max-6 cap in `create_achievement`, instead of leaving both counts to be tallied by hand at each weekly review. The limit values come from the user's settings (`max_active_activities`, `max_active_activities_per_progress_type`, `max_achievements`, see `docs/functions/profile-spec.md`).
 
 **Why:** the document «Ритуалы и процесс» (§2.6, §2.10) treats these limits as load-bearing rules ("новое — только ценой вытеснения"), currently enforced only by the agent counting rows during review — a tool-level check makes the limit hold even outside a review session, instead of depending on the agent remembering to check.
 
@@ -53,21 +53,6 @@ New subdomain for a personal contacts CRM — a place to keep what is known abou
 - Find a person by a remembered detail ("who was the one working on Kubernetes at ...").
 
 **Open question:** decide in the feature doc which fields are structured (birthday, contacts/links, company, tags) and which stay as free-text notes.
-
-## 02-10-26 — User profile with settings
-
-Store users in the database and give each user a profile with their own settings, instead of keeping everything hardcoded for a single implicit user.
-
-- A user: id, name, created_at — the first step to having users as real rows in the DB rather than an implicit single owner.
-- Settings: user-configurable values that are currently fixed in code or docs — first of all the WIP limits (max active activities total, max per `progress_type`, max achievements), plus any other tunable parameters found along the way.
-- Manifest: a per-user manifest stored in the profile. What exactly it contains and how it is used is to be defined later.
-- MCP and web: read and change own settings and manifest.
-
-**Why:** Limits like the WIP caps are personal choices, not universal rules, so they should be adjustable by the user without a code change. Having users in the DB is also the base for anything per-user later (settings, manifest, personal data).
-
-**Depends on:** 23-09-26 — Enforce activity/achievement limits in create_activity / create_achievement (the enforced limits should read their values from the user's settings once this exists).
-
-**Open question:** define what the manifest is and how the agent uses it; decide in the feature doc whether it overlaps with documents (`docs/functions/docs-spec.md`), e.g. stored as one of those documents instead of a profile field.
 
 ## 11-11-26 — Docs: file storage for images and PDFs, with MCP tools and web UI
 
@@ -143,6 +128,6 @@ Move transaction import rules out of Go code into Lua scripts stored in the user
 
 **Why:** Every new bank, export format, merchant or category fix currently needs a code change and a deploy. Keeping the rules as per-user scripts lets the agent handle them in conversation, right when a new export or a wrong category shows up, and the rules become personal data instead of being compiled into the app.
 
-**Depends on:** 02-10-26 — User profile with settings (the scripts and the account types are settings tied to the profile).
+**Depends on:** `docs/functions/profile-spec.md` (implemented; the scripts and the account types are settings tied to the profile).
 
 **Open question:** decide in the feature doc how the scripts are sandboxed (no file or network access, time and memory limits), what import does when a script fails, how versions are stored for revert (reuse the docs approach or a separate history), what the Lua contract is (does Go read the CSV and pass rows, or does the script get the raw file), how the agent tests a script on a sample file before saving it, whether merchant recognition (`RecognizeMerchant`) and transaction type rules move to Lua too, and whether category rules are one script per user or per account type.

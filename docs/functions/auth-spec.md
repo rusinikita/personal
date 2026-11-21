@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `action/auth` package covers two independent login flows that share one user store and one JWT secret:
+The `action/auth` package covers two independent login flows that share one user store (the `users` table, see `profile-spec.md`) and one JWT secret:
 
 1. **OAuth 2.1 Authorization Server** — protects the MCP endpoint (`/app/mcp`) for Claude and ChatGPT. The server acts as its own provider: Authorization Code flow with required S256 PKCE, a short-lived bearer JWT access token and a stored, rotating refresh token. No third-party identity provider is involved. It is not an OpenID provider: no ID token, no UserInfo, no OIDC scopes.
 2. **Web Session Login** — a shared, cookie-based login for human browser access to the *new* `/web/*` dashboards (Money, Progress browse, Workouts, Navigation home page — each its own backlog item, built on top of this) plus `/money/import`. It replaces the inconsistent per-page auth that existed before: `/money/import` used to run its own HTTP Basic Auth with `IMPORT_USERNAME`/`IMPORT_PASSWORD` (now retired).
@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS oauth_refresh_token (
 CREATE INDEX IF NOT EXISTS oauth_refresh_token_family_idx ON oauth_refresh_token (family_id);
 ```
 
-Codes and refresh tokens are stored only as SHA-256 hashes. `family_id` groups the rotations of one connection. Users stay in the `USERS` env var, so `user_id` has no foreign key.
+Codes and refresh tokens are stored only as SHA-256 hashes. `family_id` groups the rotations of one connection. `user_id` has no foreign key, like in every other table. Users live in the `users` table, owned by `profile-spec.md`.
 
 ## Go Code Structure
 
@@ -143,14 +143,9 @@ type Claims struct {
     UserName string `json:"username"`
     jwt.RegisteredClaims
 }
-
-// User represents a login credential, loaded from the USERS env var
-type User struct {
-    ID       int64  `json:"id"`
-    UserName string `json:"username"`
-    Password string `json:"password"`
-}
 ```
+
+The login credential is `domain.User` (see `profile-spec.md`): login checks `Name` and the bcrypt `PasswordHash`. The former `auth.User` loaded from `USERS` is removed.
 
 ### Repository Interface
 
@@ -181,7 +176,7 @@ DeleteExpiredOAuthState(ctx context.Context) error
 Used by `AuthorizeHandler`. Accepts a `client_id` only if it is an `https` URL on port 443 whose host is on the allowed list. Fetches it without following redirects, with a timeout and a size limit, and requires a JSON body whose `client_id` equals the URL exactly and whose `token_endpoint_auth_method` is `none` or absent. Successful documents are cached in memory; a failed fetch is not cached.
 
 ### AuthorizeHandler
-`GET/POST /oauth/authorize` — requires a valid client document, an S256 `code_challenge`, and a `redirect_uri` listed in the document's `redirect_uris`. Loopback redirect URIs (`localhost` and `127.0.0.1`) match with the port ignored; any other redirect URI must also share the `client_id` host. `resource`, when sent, must equal the MCP URL (absent means the MCP URL). GET renders the login page; POST validates username/password against the `USERS` env var, stores the code with the challenge and `resource`, and redirects with URL-encoded `code`, `state` and `iss` (RFC 9207). Invalid client or redirect URI is shown as an error page, never redirected to; other errors are redirected with `error`, `state` and `iss`.
+`GET/POST /oauth/authorize` — requires a valid client document, an S256 `code_challenge`, and a `redirect_uri` listed in the document's `redirect_uris`. Loopback redirect URIs (`localhost` and `127.0.0.1`) match with the port ignored; any other redirect URI must also share the `client_id` host. `resource`, when sent, must equal the MCP URL (absent means the MCP URL). GET renders the login page; POST validates username/password against the `users` table (`GetUser` by `Name` + bcrypt compare), stores the code with the challenge and `resource`, and redirects with URL-encoded `code`, `state` and `iss` (RFC 9207). Invalid client or redirect URI is shown as an error page, never redirected to; other errors are redirected with `error`, `state` and `iss`.
 
 ### LoginPageHandler
 Renders the login form used by `AuthorizeHandler` (GET) through `html/template`, so query values are escaped. Names the client by the host of its `client_id`, shows the redirect host, and warns when the redirect is a loopback address.
@@ -201,7 +196,7 @@ Applied to the `/app` route group (and skippable via `AUTH_DISABLED`). Validates
 `GET /web/login` — renders the cookie-login form (username/password + hidden `csrf_token` + hidden `redirect`) through `webui.RenderPage`. Sets the `csrf_token` cookie (short-lived, non-httpOnly, `SameSite=Lax`) if not already present, and embeds the same value in the form.
 
 ### WebLoginHandler
-`POST /web/login` — rejects the request (400) unless the posted `csrf_token` matches the `csrf_token` cookie. Validates `username`/`password` against the `USERS` env var (same store as OAuth). On success, signs a JWT with the same `Claims` shape and secret as the access token (without `aud`) and a 14-day expiry, sets it as the `session` cookie (`httpOnly`, `Secure`, `SameSite=Lax`), and redirects to the posted `redirect` value if it's a safe same-site relative path, else to `/web/design-system`. On failure, re-renders the login page with an error message.
+`POST /web/login` — rejects the request (400) unless the posted `csrf_token` matches the `csrf_token` cookie. Validates `username`/`password` against the `users` table (same check as OAuth). On success, signs a JWT with the same `Claims` shape and secret as the access token (without `aud`) and a 14-day expiry, sets it as the `session` cookie (`httpOnly`, `Secure`, `SameSite=Lax`), and redirects to the posted `redirect` value if it's a safe same-site relative path, else to `/web/design-system`. On failure, re-renders the login page with an error message.
 
 ### WebLogoutHandler
 `GET /web/logout` — clears the `session` cookie and redirects to `/web/login`. A plain `<a href>` in the shell's user dropdown (see `webui-spec.md`) is enough to trigger it — no CSRF check needed, so it doesn't need to be a POST/form.
@@ -214,7 +209,6 @@ Applied to `/money/import` (replacing the retired `money.BasicAuthMiddleware`), 
 
 ## Configuration
 
-- **USERS**: `ID:USERNAME:PASSWORD;ID:USERNAME:PASSWORD` — required unless `AUTH_DISABLED` is set; shared by both flows
 - **JWT_SECRET**: HS256 signing secret — required unless `AUTH_DISABLED` is set; shared by both flows
 - **BASE_URL**: public base URL used to build issuer/endpoint URLs in OAuth metadata, the JWT `iss` claim and the MCP resource URL
 - **AUTH_DISABLED**: when set (any value), `main.go` skips mounting OAuth routes, `Middleware()`, and `WebMiddleware` entirely
@@ -244,6 +238,7 @@ In `tests/auth_test.go`:
 - `TestAuth_Refresh_*`: rotation; reuse inside window; reuse after window revokes family; another `client_id`; expired token returns `invalid_grant`
 - `TestAuth_Middleware_*`: valid token; wrong `aud`; web session cookie used as bearer rejected
 - `TestAuth_Cleanup`: expired codes and refresh tokens removed
+- `TestAuth_Login`: user from `users` table logs in; wrong password against the stored hash fails; unknown user name fails
 
 In `tests/auth_web_session_test.go`:
 
@@ -253,6 +248,7 @@ In `tests/auth_web_session_test.go`:
 
 ## Changelog
 
+- **21-11-26** — login store moves from the `USERS` env var to the `users` table (bcrypt hashes, `profile-spec.md`); `USERS` retired, users moved by hand with SQL; `auth.User` removed (Overview, Database Schema, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)
 - **03-11-26** — OAuth rework (chosen over Neon Auth): codes and rotating refresh tokens in Postgres instead of memory; clients identified by CIMD on allowed hosts (`claude.ai`, `chatgpt.com`) instead of the hardcoded client, public clients only; required S256 PKCE, `redirect_uri` checks, `iss` in authorization responses; 1-hour access token with `aud` from `resource`; protected resource metadata; no OIDC scopes; escaped login page naming the `client_id` host (Overview, Architecture Diagrams, Database Schema, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)
 - **03-10-26** — migrated to the new spec template: removed Best Practices Applied and the sequence diagrams together with every reference to them; Configuration narrowed (retired variables note dropped); added E2E Tests; added Changelog (Go Code Structure, Configuration, E2E Tests, Changelog)
 - **22-08-26** — added cookie-based web session login for `/web/*`: login and logout handlers, `WebMiddleware`, CSRF token (Overview, Go Code Structure, HTTP Handlers, Configuration)

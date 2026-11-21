@@ -4,6 +4,7 @@ package tests
 // (backlog: "Authorization for web dashboards", 20-08-26).
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,10 +20,12 @@ import (
 	"personal/gateways"
 )
 
-// setupWebSessionAuth seeds action/auth's package-level user store and JWT
-// secret for the duration of one test (t.Setenv auto-restores after it).
-func setupWebSessionAuth(t *testing.T) {
-	t.Setenv("USERS", "42:alice:s3cret")
+// setupWebSessionAuth seeds the login user alice / s3cret in the users table
+// and action/auth's JWT secret for the duration of one test (t.Setenv
+// auto-restores after it).
+func (s *IntegrationTestSuite) setupWebSessionAuth(userID int64) {
+	t := s.T()
+	s.createLoginUser(userID, "alice", "s3cret")
 	t.Setenv("JWT_SECRET", "test-jwt-secret")
 	t.Setenv("BASE_URL", "http://localhost:8081")
 	auth.InitializeAuth()
@@ -32,11 +35,15 @@ func setupWebSessionAuth(t *testing.T) {
 // login/logout routes, plus one protected route behind WebMiddleware whose
 // handler echoes back what the middleware put in context, so tests can
 // assert on it directly.
-func webSessionRouter() *gin.Engine {
+func (s *IntegrationTestSuite) webSessionRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
+	withDB := func(c *gin.Context) {
+		c.Request = c.Request.WithContext(gateways.WithDB(c.Request.Context(), s.Repo()))
+		c.Next()
+	}
 	r.GET("/web/login", auth.WebLoginPageHandler)
-	r.POST("/web/login", auth.WebLoginHandler)
+	r.POST("/web/login", withDB, auth.WebLoginHandler)
 	r.GET("/web/logout", auth.WebLogoutHandler)
 
 	protected := r.Group("/web/protected")
@@ -82,9 +89,10 @@ func sessionCookie(res *http.Response) *http.Cookie {
 
 // --- GET /web/login -----------------------------------------------------
 
-func TestWebLogin_GET_RendersFormWithCSRFCookieAndHiddenField(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogin_GET_RendersFormWithCSRFCookieAndHiddenField() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/web/login", nil)
 	w := httptest.NewRecorder()
@@ -102,9 +110,10 @@ func TestWebLogin_GET_RendersFormWithCSRFCookieAndHiddenField(t *testing.T) {
 	assert.False(t, cookie.HttpOnly, "csrf cookie is non-httpOnly by design (double-submit pattern needs no server-side lookup)")
 }
 
-func TestWebLogin_GET_PreservesRedirectParam(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogin_GET_PreservesRedirectParam() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/web/login?redirect=/web/money", nil)
 	w := httptest.NewRecorder()
@@ -127,9 +136,10 @@ func doLoginGET(t *testing.T, r *gin.Engine, redirect string) (*http.Cookie, str
 	return csrfCookie(t, res), csrfFormValue(t, w.Body.String())
 }
 
-func TestWebLogin_POST_ValidCredentials_SetsSessionCookieAndRedirects(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogin_POST_ValidCredentials_SetsSessionCookieAndRedirects() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	cookie, csrf := doLoginGET(t, r, "/web/protected/dashboard")
 
@@ -156,9 +166,11 @@ func TestWebLogin_POST_ValidCredentials_SetsSessionCookieAndRedirects(t *testing
 	assert.Equal(t, http.SameSiteLaxMode, session.SameSite)
 }
 
-func TestWebLogin_POST_ValidCredentials_ThenProtectedRouteSeesUser(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogin_POST_ValidCredentials_ThenProtectedRouteSeesUser() {
+	t := s.T()
+	userID := s.UserID()
+	s.setupWebSessionAuth(userID)
+	r := s.webSessionRouter()
 
 	cookie, csrf := doLoginGET(t, r, "/web/protected/dashboard")
 	form := url.Values{
@@ -179,12 +191,13 @@ func TestWebLogin_POST_ValidCredentials_ThenProtectedRouteSeesUser(t *testing.T)
 	r.ServeHTTP(w2, req2)
 
 	assert.Equal(t, http.StatusOK, w2.Code)
-	assert.Equal(t, "42:alice", w2.Body.String(), "WebMiddleware must inject both user_id and username")
+	assert.Equal(t, fmt.Sprintf("%d:alice", userID), w2.Body.String(), "WebMiddleware must inject both user_id and username")
 }
 
-func TestWebLogin_POST_WrongPassword_DoesNotSetSessionCookie(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogin_POST_WrongPassword_DoesNotSetSessionCookie() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	cookie, csrf := doLoginGET(t, r, "")
 	form := url.Values{
@@ -201,9 +214,10 @@ func TestWebLogin_POST_WrongPassword_DoesNotSetSessionCookie(t *testing.T) {
 	assert.Nil(t, sessionCookie(w.Result()))
 }
 
-func TestWebLogin_POST_CSRFMismatch_Rejected(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogin_POST_CSRFMismatch_Rejected() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	cookie, _ := doLoginGET(t, r, "")
 	form := url.Values{
@@ -220,9 +234,10 @@ func TestWebLogin_POST_CSRFMismatch_Rejected(t *testing.T) {
 	assert.Nil(t, sessionCookie(w.Result()))
 }
 
-func TestWebLogin_POST_MissingCSRFCookie_Rejected(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogin_POST_MissingCSRFCookie_Rejected() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	_, csrf := doLoginGET(t, r, "")
 	form := url.Values{
@@ -237,9 +252,10 @@ func TestWebLogin_POST_MissingCSRFCookie_Rejected(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestWebLogin_POST_OpenRedirectGuard_RejectsAbsoluteURL(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogin_POST_OpenRedirectGuard_RejectsAbsoluteURL() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	cookie, csrf := doLoginGET(t, r, "")
 	form := url.Values{
@@ -257,9 +273,10 @@ func TestWebLogin_POST_OpenRedirectGuard_RejectsAbsoluteURL(t *testing.T) {
 		"an unsafe redirect target must fall back to /web/design-system, not be honored")
 }
 
-func TestWebLogin_POST_OpenRedirectGuard_RejectsProtocolRelativeURL(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogin_POST_OpenRedirectGuard_RejectsProtocolRelativeURL() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	cookie, csrf := doLoginGET(t, r, "")
 	form := url.Values{
@@ -275,9 +292,10 @@ func TestWebLogin_POST_OpenRedirectGuard_RejectsProtocolRelativeURL(t *testing.T
 	assert.Equal(t, "/web/design-system", w.Header().Get("Location"))
 }
 
-func TestWebLogin_POST_NoRedirectParam_FallsBackToDesignSystem(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogin_POST_NoRedirectParam_FallsBackToDesignSystem() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	cookie, csrf := doLoginGET(t, r, "")
 	form := url.Values{
@@ -295,9 +313,10 @@ func TestWebLogin_POST_NoRedirectParam_FallsBackToDesignSystem(t *testing.T) {
 
 // --- WebMiddleware ----------------------------------------------------------
 
-func TestWebMiddleware_NoCookie_RedirectsToLoginWithRedirectParam(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebMiddleware_NoCookie_RedirectsToLoginWithRedirectParam() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/web/protected/dashboard", nil)
 	w := httptest.NewRecorder()
@@ -310,9 +329,10 @@ func TestWebMiddleware_NoCookie_RedirectsToLoginWithRedirectParam(t *testing.T) 
 	assert.Equal(t, "/web/protected/dashboard", loc.Query().Get("redirect"))
 }
 
-func TestWebMiddleware_TamperedCookie_RedirectsToLogin(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebMiddleware_TamperedCookie_RedirectsToLogin() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/web/protected/dashboard", nil)
 	req.AddCookie(&http.Cookie{Name: "session", Value: "not-a-real-jwt"})
@@ -325,9 +345,10 @@ func TestWebMiddleware_TamperedCookie_RedirectsToLogin(t *testing.T) {
 
 // --- GET /web/logout ---------------------------------------------------------
 
-func TestWebLogout_ClearsSessionCookieAndRedirectsToLogin(t *testing.T) {
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+func (s *IntegrationTestSuite) TestWebLogout_ClearsSessionCookieAndRedirectsToLogin() {
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/web/logout", nil)
 	w := httptest.NewRecorder()
@@ -342,12 +363,13 @@ func TestWebLogout_ClearsSessionCookieAndRedirectsToLogin(t *testing.T) {
 	assert.True(t, cleared.MaxAge < 0, "logout must clear the session cookie via MaxAge < 0")
 }
 
-func TestWebLogout_IsPlainGETLink_NoCSRFRequired(t *testing.T) {
+func (s *IntegrationTestSuite) TestWebLogout_IsPlainGETLink_NoCSRFRequired() {
 	// Logout must work as a plain <a href> click (GET, no csrf_token cookie or
 	// form field at all) since docs/functions/auth-spec.md scopes CSRF
 	// protection to the login form only.
-	setupWebSessionAuth(t)
-	r := webSessionRouter()
+	t := s.T()
+	s.setupWebSessionAuth(s.UserID())
+	r := s.webSessionRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/web/logout", nil)
 	w := httptest.NewRecorder()

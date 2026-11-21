@@ -4,6 +4,12 @@
 -- always have data.
 
 -- =====================================================
+-- Users (login: preview / preview)
+-- =====================================================
+INSERT INTO users (id, name, password_hash, settings) VALUES
+    (1, 'preview', '$2a$10$D54hJUpbKGt.2hh4z0DVx.stBtTnnvDOuVFVeJaCgLDe5eGxH1fKe', '{"manifest_doc_id": 2, "max_active_activities": 5}');
+
+-- =====================================================
 -- Progress
 -- =====================================================
 INSERT INTO life_parts (id, user_id, name, description) VALUES

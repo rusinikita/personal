@@ -52,6 +52,12 @@ Tools: `list_docs`, `get_doc`, `create_doc`, `edit_doc`, `create_doc_chunk`, `ed
 - The user's own documents (e.g. development plan, personal instructions, the tracking system's mechanics and rituals), stored in the database. Nothing is loaded automatically at the start of a session: `list_docs` to find a document, `get_doc` to load it on demand. It returns the chunks in pages (`offset`, `limit`, default the first 5) with `total_chunks` and a `table_of_contents` of the whole document: read on with a bigger `offset`, or jump to a section with `offset` = its heading's `position` - 1.
 - Edit chunk by chunk, never the whole document: `edit_doc_chunk` (replace, append or move), `create_doc_chunk` for a new section. A chunk is max 60 lines of max 200 characters; split a section that doesn't fit. `revert_doc_chunk` undoes the last edit of a chunk, one step only.
 
+## Profile
+
+Tools: `get_profile`, `edit_profile`.
+
+- The user's settings: `manifest_doc_id` (which document is the user's manifest; read it with `get_doc`) and the WIP limits (`max_active_activities`, `max_active_activities_per_progress_type`, `max_achievements`). Read the limits from `get_profile` instead of assuming the defaults.
+
 ## Finance
 
 Tools: `add_transactions`, `edit_transactions`, `delete_transaction`, `get_transactions`, `get_spending_by_category`, `get_top_merchants`, `compare_periods`, `get_balance`.

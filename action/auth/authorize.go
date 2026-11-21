@@ -92,7 +92,11 @@ func AuthorizeHandler(c *gin.Context) {
 		return
 	}
 
-	user := authenticateUser(c.PostForm("username"), c.PostForm("password"))
+	user, err := authenticateUser(c.Request.Context(), c.PostForm("username"), c.PostForm("password"))
+	if err != nil {
+		renderAuthorizeError(c, "Failed to check credentials.")
+		return
+	}
 	if user == nil {
 		renderOAuthLoginPage(c, http.StatusUnauthorized, req, "Invalid username or password")
 		return

@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 
 	"personal/action/auth"
 	"personal/domain"
@@ -55,7 +56,7 @@ type oauthFixture struct {
 
 func (s *IntegrationTestSuite) newOAuthFixture(userID int64) *oauthFixture {
 	t := s.T()
-	t.Setenv("USERS", fmt.Sprintf("%d:alice:s3cret", userID))
+	s.createLoginUser(userID, "alice", "s3cret")
 	t.Setenv("JWT_SECRET", oauthJWTSecret)
 	t.Setenv("BASE_URL", oauthBaseURL)
 	auth.InitializeAuth()
@@ -96,6 +97,13 @@ func (s *IntegrationTestSuite) newOAuthFixture(userID int64) *oauthFixture {
 	})
 
 	return f
+}
+
+// createLoginUser seeds a user that can log in with name / password.
+func (s *IntegrationTestSuite) createLoginUser(userID int64, name, password string) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	s.Require().NoError(err)
+	s.Require().NoError(s.Repo().CreateUser(context.Background(), &domain.User{ID: userID, Name: name, PasswordHash: string(hash)}))
 }
 
 func randomHex() string {
@@ -501,6 +509,38 @@ func (s *IntegrationTestSuite) TestAuth_Authorize_WrongPassword() {
 	s.Equal(http.StatusUnauthorized, w.Code)
 	s.Empty(w.Header().Get("Location"))
 	s.Contains(w.Body.String(), "Invalid username or password")
+}
+
+func (s *IntegrationTestSuite) TestAuth_Login() {
+	f := s.newOAuthFixture(s.UserID())
+	clientID, _ := f.addClient()
+
+	tests := []struct {
+		name     string
+		username string
+		password string
+		wantCode int
+	}{
+		{"user from users table logs in", "alice", "s3cret", http.StatusFound},
+		{"wrong password against the stored hash", "alice", "s3cret-wrong", http.StatusUnauthorized},
+		{"unknown user name", "bob", "s3cret", http.StatusUnauthorized},
+	}
+	for _, tt := range tests {
+		s.Run(tt.name, func() {
+			form := authorizeParams(clientID, nil)
+			form.Set("username", tt.username)
+			form.Set("password", tt.password)
+
+			w := f.postForm("/oauth/authorize", form)
+
+			s.Equal(tt.wantCode, w.Code)
+			if tt.wantCode == http.StatusFound {
+				loc, err := url.Parse(w.Header().Get("Location"))
+				s.Require().NoError(err)
+				s.NotEmpty(loc.Query().Get("code"))
+			}
+		})
+	}
 }
 
 func (s *IntegrationTestSuite) TestAuth_Authorize_Success() {

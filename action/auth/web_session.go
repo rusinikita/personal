@@ -112,7 +112,7 @@ func generateRandomToken() (string, error) {
 }
 
 // WebLoginHandler validates the CSRF token (double-submit cookie vs. form
-// field) and the username/password against the USERS env var, then issues
+// field) and the username/password against the users table, then issues
 // a session cookie carrying the same Claims shape and secret as the OAuth
 // access token, without an audience. See docs/functions/auth-spec.md ("Web Session Login").
 func WebLoginHandler(c *gin.Context) {
@@ -127,7 +127,11 @@ func WebLoginHandler(c *gin.Context) {
 	username := c.PostForm("username")
 	password := c.PostForm("password")
 
-	user := authenticateUser(username, password)
+	user, err := authenticateUser(c.Request.Context(), username, password)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "failed to check credentials")
+		return
+	}
 	if user == nil {
 		renderLoginPage(c, http.StatusUnauthorized, redirect, "Invalid username or password")
 		return
@@ -135,7 +139,7 @@ func WebLoginHandler(c *gin.Context) {
 
 	claims := &Claims{
 		UserID:   user.ID,
-		UserName: user.UserName,
+		UserName: user.Name,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: &jwt.NumericDate{Time: time.Now().Add(sessionExpiry)},
 			Issuer:    BaseAuthURL,

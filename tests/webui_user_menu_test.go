@@ -19,7 +19,7 @@ import (
 
 // --- webui.RenderPage: pure rendering, no routing/auth involved -------------
 
-func TestRenderPage_UserNameSet_ShowsDropdownWithLogoutLink(t *testing.T) {
+func TestRenderPage_UserNameSet_ShowsDropdownWithProfileAndLogoutLinks(t *testing.T) {
 	var buf bytes.Buffer
 	err := webui.RenderPage(&buf, webui.PageData{
 		Title:    "Test Page",
@@ -32,6 +32,7 @@ func TestRenderPage_UserNameSet_ShowsDropdownWithLogoutLink(t *testing.T) {
 	assert.Contains(t, body, `<details class="dropdown">`)
 	assert.Contains(t, body, "<summary", "username must be the clickable dropdown trigger")
 	assert.Contains(t, body, "alice")
+	assert.Contains(t, body, `href="/web/profile"`)
 	assert.Contains(t, body, `href="/web/logout"`)
 	assert.Contains(t, body, "Logout")
 }
@@ -51,7 +52,7 @@ func TestRenderPage_UserNameEmpty_HidesDropdown(t *testing.T) {
 }
 
 func TestRenderPage_UserNameContainingMarkup_IsEscaped(t *testing.T) {
-	// The username comes from the USERS env var, not attacker input, but the
+	// The username comes from the users table, not attacker input, but the
 	// shell must still use html/template's contextual escaping consistently
 	// (same guarantee webui_design_system_test.go already checks for other
 	// fixture fields).

@@ -204,6 +204,11 @@ type DB interface {
 
 	// DeleteExpiredOAuthState removes expired codes and refresh tokens.
 	DeleteExpiredOAuthState(ctx context.Context) error
+
+	// Users (see docs/functions/profile-spec.md)
+	CreateUser(ctx context.Context, user *domain.User) error                     // tests only: seeds users; the app never creates users
+	GetUser(ctx context.Context, filter domain.UserFilter) (*domain.User, error) // by ID or by Name (exactly one set); nil when not found
+	UpdateUser(ctx context.Context, user *domain.User) error                     // settings; caller has already merged the change onto a fetched user
 }
 
 type DBMaintainer interface {
