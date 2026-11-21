@@ -19,15 +19,15 @@ var SearchExercisesMCPDefinition = mcp.Tool{
 	},
 	Description: `Search for exercises by 1-5 name variants (case-insensitive substring match).
 
-Returns all matching exercises ranked by how many variants matched. Searches across ALL exercises regardless of recency, unlike list_exercises which only shows the 20 most recently used.
+Returns all matching exercises ranked by how many variants matched. Searches across ALL exercises regardless of recency or archiving, unlike list_exercises which only shows the 20 most recently used non-archived ones.
 
-Use this tool before create_exercise to check if an exercise already exists.
+Use this tool before create_exercise to check if an exercise already exists; if the match is archived, un-archive it with edit_exercise instead of creating a duplicate.
 
 Parameters:
 - name_variants: 1-5 name strings to search for (e.g. ["bench", "press"])
 
 Returns:
-- exercises: array of matches with exercise_id, name, equipment_type, description, last_used_at, match_count
+- exercises: array of matches with exercise_id, name, equipment_type, description, archived, last_used_at, match_count
 - error: validation error message if any`,
 }
 
@@ -40,6 +40,7 @@ type ExerciseMatch struct {
 	Name          string  `json:"name"`
 	EquipmentType string  `json:"equipment_type"`
 	Description   string  `json:"description,omitempty"`
+	Archived      bool    `json:"archived"`
 	LastUsedAt    *string `json:"last_used_at"`
 	MatchCount    int     `json:"match_count"`
 }
@@ -93,6 +94,7 @@ func SearchExercises(ctx context.Context, _ *mcp.CallToolRequest, input SearchEx
 					Name:          ex.Name,
 					EquipmentType: string(ex.EquipmentType),
 					Description:   ex.Description,
+					Archived:      ex.Archived,
 					LastUsedAt:    lastUsedAt,
 					MatchCount:    1,
 				}

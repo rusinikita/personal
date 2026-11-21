@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"personal/action/workout"
+	"personal/util"
 )
 
 func (s *IntegrationTestSuite) TestListExercises_SortedByLastUsed() {
@@ -69,4 +70,22 @@ func (s *IntegrationTestSuite) TestListExercises_SortedByLastUsed() {
 	assert.NotNil(s.T(), listOutput.Exercises[0].LastUsedAt, "Exercise 1 should have last_used_at")
 	assert.NotNil(s.T(), listOutput.Exercises[1].LastUsedAt, "Exercise 2 should have last_used_at")
 	assert.Nil(s.T(), listOutput.Exercises[2].LastUsedAt, "Exercise 3 should not have last_used_at")
+}
+
+func (s *IntegrationTestSuite) TestListExercises_ExcludesArchived() {
+	ctx := s.Context()
+
+	_, kept, err := workout.CreateExercise(ctx, nil, workout.CreateExerciseInput{Name: "Bench Press", EquipmentType: "barbell"})
+	require.NoError(s.T(), err)
+	_, archived, err := workout.CreateExercise(ctx, nil, workout.CreateExerciseInput{Name: "Pec Deck", EquipmentType: "machine"})
+	require.NoError(s.T(), err)
+	_, _, err = workout.LogWorkoutSet(ctx, nil, workout.LogWorkoutSetInput{ExerciseID: archived.ID, Reps: 10, WeightKg: 40})
+	require.NoError(s.T(), err)
+	_, _, err = workout.EditExercise(ctx, nil, workout.EditExerciseInput{ExerciseID: archived.ID, Archived: util.Ptr(true)})
+	require.NoError(s.T(), err)
+
+	_, listOutput, err := workout.ListExercises(ctx, nil, workout.ListExercisesInput{})
+	require.NoError(s.T(), err)
+	require.Len(s.T(), listOutput.Exercises, 1)
+	assert.Equal(s.T(), kept.ID, listOutput.Exercises[0].ID)
 }

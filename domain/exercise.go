@@ -8,6 +8,7 @@ type Exercise struct {
 	Name          string        `json:"name"`
 	EquipmentType EquipmentType `json:"equipment_type"`
 	Description   string        `json:"description,omitempty"`
+	Archived      bool          `json:"archived"` // Hidden from list_exercises and the web selector; sets and records stay
 	CreatedAt     time.Time     `json:"created_at"`
 	LastUsedAt    *time.Time    `json:"last_used_at,omitempty"` // Computed from sets
 }

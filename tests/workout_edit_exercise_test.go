@@ -5,6 +5,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"personal/action/workout"
+	"personal/util"
 )
 
 func (s *IntegrationTestSuite) TestEditExercise_UpdatesName() {
@@ -133,4 +134,29 @@ func (s *IntegrationTestSuite) TestEditExercise_ValidationInvalidEquipmentType()
 	})
 	require.Error(s.T(), err)
 	assert.Contains(s.T(), err.Error(), "equipment_type")
+}
+
+func (s *IntegrationTestSuite) TestEditExercise_ArchiveAndUnarchive() {
+	ctx := s.Context()
+
+	_, ex, err := workout.CreateExercise(ctx, nil, workout.CreateExerciseInput{
+		Name: "Hack Squat", EquipmentType: "machine",
+	})
+	require.NoError(s.T(), err)
+
+	_, output, err := workout.EditExercise(ctx, nil, workout.EditExerciseInput{
+		ExerciseID: ex.ID,
+		Archived:   util.Ptr(true),
+	})
+	require.NoError(s.T(), err)
+	assert.True(s.T(), output.Archived)
+	assert.Equal(s.T(), "Hack Squat", output.Name)
+	assert.Equal(s.T(), "machine", output.EquipmentType)
+
+	_, output, err = workout.EditExercise(ctx, nil, workout.EditExerciseInput{
+		ExerciseID: ex.ID,
+		Archived:   util.Ptr(false),
+	})
+	require.NoError(s.T(), err)
+	assert.False(s.T(), output.Archived)
 }

@@ -24,6 +24,7 @@ erDiagram
         string name
         string equipment_type "machine|barbell|dumbbells|bodyweight"
         string description "nullable free-text form/setup notes"
+        bool archived "hidden from list_exercises and the web selector"
         timestamp created_at
     }
     
@@ -104,6 +105,7 @@ CREATE TABLE IF NOT EXISTS exercises (
 CREATE INDEX IF NOT EXISTS idx_exercises_user_id ON exercises(user_id);
 
 ALTER TABLE exercises ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Workouts table
 CREATE TABLE IF NOT EXISTS workouts (
@@ -159,6 +161,7 @@ type Exercise struct {
 	Name          string        `json:"name"`
 	EquipmentType EquipmentType `json:"equipment_type"`
 	Description   string        `json:"description,omitempty"` // Free-text form/setup notes; "" if unset
+	Archived      bool          `json:"archived"`              // Hidden from list_exercises and the web selector; sets and records stay
 	CreatedAt     time.Time     `json:"created_at"`
 	LastUsedAt    *time.Time    `json:"last_used_at,omitempty"` // Computed from sets
 }
@@ -223,7 +226,7 @@ type SetSearch struct {
 type WorkoutRepository interface {
 	// Exercise operations
 	CreateExercise(ctx context.Context, exercise Exercise) (int64, error)
-	ListExercises(ctx context.Context, params ExerciseSearch) ([]Exercise, error)
+	ListExercises(ctx context.Context, params ExerciseSearch) ([]Exercise, error) // non-archived only; powers list_exercises
 	SearchExercises(ctx context.Context, userID int64, query string) ([]Exercise, error)
 	UpdateExercise(ctx context.Context, exercise *Exercise) error
 	GetExercise(ctx context.Context, exerciseID int64, userID int64) (*Exercise, error)
@@ -249,9 +252,10 @@ type WorkoutRepository interface {
 	// set for, paired with its total set count and personal records, sorted
 	// by set count descending. Powers the web dashboard's list view.
 	ListPersonalRecords(ctx context.Context, userID int64) ([]ExercisePersonalRecords, error)
-	// ListExercisesByUsage returns every exercise of the user, sorted by
-	// set count DESC, then name ASC; never-used exercises come last.
-	// Powers the web workout screen's exercise selector.
+	// ListExercisesByUsage returns every exercise of the user, archived ones
+	// included, sorted by set count DESC, then name ASC; never-used exercises
+	// come last. Powers the web workout screen: the selector skips archived
+	// exercises, the set table still names them.
 	ListExercisesByUsage(ctx context.Context, userID int64) ([]Exercise, error)
 	// ListExerciseSets returns the sets of one exercise from the user's
 	// workoutLimit newest workouts containing it, ordered by created_at ASC.
@@ -290,19 +294,19 @@ type VolumeRecord struct {
 Creates a new exercise with name, equipment_type (machine/barbell/dumbbells/bodyweight), and an optional description (free-text form/setup notes, e.g. machine seat height, grip width, movement variant). Validates equipment_type against allowed values.
 
 ### edit_exercise
-Updates name, equipment_type, and/or description of an existing exercise. At least one field required; unspecified fields keep their current value. `description` is a pointer field: omit it to leave unchanged, pass `""` to clear it.
+Updates name, equipment_type, description and/or archived of an existing exercise. At least one field required; unspecified fields keep their current value. `description` is a pointer field: omit it to leave unchanged, pass `""` to clear it. `archived: true` hides a long-unused exercise from `list_exercises` and the web exercise selector without touching its sets; `archived: false` brings it back. There is no `delete_exercise`: duplicates go through `merge_exercises`, everything else is archived.
 
 ### search_exercises
-Searches ALL exercises (not just the 20 most recent) by 1-5 name variants, case-insensitive ILIKE match. Ranks results by match_count (variants matched) DESC, then exercise_id ASC — same pattern as `resolve_food_id_by_name`. Each match includes the exercise's description, so form/setup notes surface before creating a possible duplicate.
+Searches ALL exercises (not just the 20 most recent) by 1-5 name variants, case-insensitive ILIKE match. Ranks results by match_count (variants matched) DESC, then exercise_id ASC — same pattern as `resolve_food_id_by_name`. Each match includes the exercise's description and `archived` flag; archived exercises are still found, so the agent un-archives one instead of creating a duplicate.
 
 ### list_exercises
-Returns the 20 most recently used exercises, sorted by last_used_at DESC NULLS LAST (unused exercises appear last, by name). Each entry includes its description.
+Returns the 20 most recently used non-archived exercises, sorted by last_used_at DESC NULLS LAST (unused exercises appear last, by name). Each entry includes its description.
 
 ### merge_exercises
 Moves all sets from a source exercise to a target exercise, then deletes the source. Used to clean up duplicate exercises without losing set history.
 
 ### log_workout_set
-Logs a set (reps and/or duration_seconds, optional weight_kg) for an exercise. Reuses the active workout if one exists and its last set was logged within 2 hours, otherwise creates a new workout. Supports backdating via an optional `date` field.
+Logs a set (reps and/or duration_seconds, optional weight_kg) for an exercise (archived ones included, the flag doesn't change). Reuses the active workout if one exists and its last set was logged within 2 hours, otherwise creates a new workout. Supports backdating via an optional `date` field.
 
 ### delete_workout_set
 Deletes a single set by ID, returning the deleted set's exercise name, weight, and reps for confirmation.
@@ -328,7 +332,7 @@ Drill-down for a single exercise: title subtitle shows the exercise's descriptio
 History: "Personal records · Sessions" cross-links, a "New workout" button (link to `/web/workouts/sessions/new`), then the last 10 workouts, newest first. Each workout shows its date (links to `/web/workouts/sessions/{id}`) and, per exercise in order of first set, the exercise name and its first set (e.g. "80 kg × 8"). Empty state: "No workouts yet".
 
 ### GET /web/workouts/sessions/new
-Empty workout screen: the set-adding form (exercise dropdown sorted by usage, each item labelled "name — first set of the previous workout with it", e.g. "Bench press — 80 kg × 8"; weight kg, reps) posting to `/web/workouts/sessions/new/sets`. Creates nothing in the DB.
+Empty workout screen: the set-adding form (exercise dropdown of non-archived exercises sorted by usage, each item labelled "name — first set of the previous workout with it", e.g. "Bench press — 80 kg × 8"; weight kg, reps) posting to `/web/workouts/sessions/new/sets`. Creates nothing in the DB.
 
 The exercise field is a Pico `<details class="dropdown">` (no JS, same pattern as the header user menu) whose items are links to the current screen with `?exercise_id=N`; the chosen exercise is posted through a hidden `exercise_id` input, and the closed field shows the same label as its dropdown item. With a valid `exercise_id`, the page selects that exercise and fills weight and reps from the first set of its latest workout, found through `GetExerciseHistory` + `ListSetsByExerciseAndWorkouts`, so older workouts count even when the item label is empty because of the 10-workout window. The workout on screen is skipped, same as in labels. The fill replaces anything prefilled or typed; a field the source set doesn't have, or an exercise with no earlier set, stays empty. An unknown, malformed or another user's `exercise_id` is ignored.
 
@@ -354,7 +358,7 @@ In `tests/workout_sessions_web_test.go`:
 
 - `TestWorkoutSessions_History`: 11 workouts with sets → page shows only the newest 10, newest first; each workout shows its exercises with the first set of each (not later sets); "New workout" link present; empty state when no workouts
 - `TestWorkoutSessions_NewScreen_CreatesNothing`: GET `/new` renders the form, workout count in DB unchanged
-- `TestWorkoutSessions_NewScreen_ExercisesSortedByUsage`: exercises with 3, 1, 0 sets appear in the dropdown in that order
+- `TestWorkoutSessions_NewScreen_ExercisesSortedByUsage`: exercises with 3, 1, 0 sets appear in the dropdown in that order; an archived exercise is absent from the dropdown and ignored as `?exercise_id`, but its sets on a workout screen still show its name
 - `TestWorkoutSessions_Selector_ShowsPreviousWorkoutFirstSet`: exercise A logged in an older workout (60×10) and a newer one (80×8, then 80×6), exercise B bodyweight (12 reps), exercise C never logged, exercise D logged only in a workout older than the last 10 → on `/new` items read "A — 80 kg × 8", "B — 12 reps", "C", "D"; on the newer workout's own screen A's item reads "A — 60 kg × 10" (current workout excluded); another user's sets never show up
 - `TestWorkoutSessions_Dropdown_LinksToScreenWithExercise`: items link to `/new?exercise_id=N` on the new screen and `/{id}?exercise_id=N` on a workout screen
 - `TestWorkoutSessions_ChooseExercise_*`: new screen fills the first set of the latest workout, not a later set, and the closed field shows the item label with the set; workout on screen is excluded and its last set is replaced; exercise logged only outside the last 10 workouts still fills with an empty label; bodyweight fills reps only; duration-only set or no history selects the exercise with empty fields; unknown, malformed and another user's id are ignored; POST with the chosen exercise logs the set
@@ -375,7 +379,7 @@ In `tests/workout_delete_set_test.go`:
 
 In `tests/workout_edit_exercise_test.go`:
 
-- `TestEditExercise_*`: updates name; updates equipment type; updates both fields; updates description; not found; validation no fields; validation invalid equipment type
+- `TestEditExercise_*`: updates name; updates equipment type; updates both fields; updates description; archive and unarchive; not found; validation no fields; validation invalid equipment type
 
 In `tests/workout_exercise_history_test.go`:
 
@@ -383,11 +387,11 @@ In `tests/workout_exercise_history_test.go`:
 
 In `tests/workout_list_exercises_test.go`:
 
-- `TestListExercises_*`: sorted by last used
+- `TestListExercises_*`: sorted by last used; excludes archived
 
 In `tests/workout_list_workouts_test.go`:
 
-- `TestListWorkouts_*`: with sets
+- `TestListWorkouts_*`: with sets; archived exercise's sets still listed
 
 In `tests/workout_log_set_test.go`:
 
@@ -403,10 +407,11 @@ In `tests/workout_personal_records_test.go`:
 
 In `tests/workout_search_exercises_test.go`:
 
-- `TestSearchExercises_*`: returns matching exercises; multiple variants increase match count; case insensitive; returns empty when no matches; returns last used at; validation error for empty variants
+- `TestSearchExercises_*`: returns matching exercises; multiple variants increase match count; case insensitive; returns empty when no matches; returns last used at; returns archived with flag; validation error for empty variants
 
 ## Changelog
 
+- **21-11-26** — `archived` flag on exercises, set via `edit_exercise`; archived exercises hidden from `list_exercises` and the web selector, history and records kept (Architecture Diagrams, Database Schema, Go Code Structure, MCP Tools, HTTP Handlers, E2E Tests)
 - **01-11-26** — closed exercise field shows the full item label with the previous set, not only the name (HTTP Handlers, E2E Tests)
 - **01-11-26** — workout screen exercise selector replaced by a no-JS dropdown of links with `?exercise_id=N` that prefills weight and reps from the first set of the exercise's latest workout (Architecture Diagrams, HTTP Handlers, E2E Tests)
 - **03-10-26** — migrated to the new spec template: removed Best Practices Applied and the sequence diagrams together with every reference to them; E2E Tests extended with the MCP tests and the remaining web tests; added Changelog (Architecture Diagrams, E2E Tests, Changelog)

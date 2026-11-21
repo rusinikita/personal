@@ -1000,7 +1000,7 @@ func (r *repository) ListExercises(ctx context.Context, userID int64, limit int6
 		       MAX(s.created_at) as last_used_at
 		FROM exercises e
 		LEFT JOIN sets s ON e.id = s.exercise_id AND s.user_id = $1
-		WHERE e.user_id = $1
+		WHERE e.user_id = $1 AND NOT e.archived
 		GROUP BY e.id, e.user_id, e.name, e.equipment_type, e.description, e.created_at
 		ORDER BY last_used_at DESC NULLS LAST, e.name ASC
 		LIMIT $2`
@@ -1038,16 +1038,16 @@ func (r *repository) ListExercises(ctx context.Context, userID int64, limit int6
 
 func (r *repository) GetExercise(ctx context.Context, exerciseID int64, userID int64) (*domain.Exercise, error) {
 	query := `
-		SELECT e.id, e.user_id, e.name, e.equipment_type, COALESCE(e.description, ''), e.created_at,
+		SELECT e.id, e.user_id, e.name, e.equipment_type, COALESCE(e.description, ''), e.archived, e.created_at,
 		       MAX(s.created_at) as last_used_at
 		FROM exercises e
 		LEFT JOIN sets s ON e.id = s.exercise_id AND s.user_id = $2
 		WHERE e.id = $1 AND e.user_id = $2
-		GROUP BY e.id, e.user_id, e.name, e.equipment_type, e.description, e.created_at`
+		GROUP BY e.id, e.user_id, e.name, e.equipment_type, e.description, e.archived, e.created_at`
 
 	var ex domain.Exercise
 	err := r.db.QueryRow(ctx, query, exerciseID, userID).Scan(
-		&ex.ID, &ex.UserID, &ex.Name, &ex.EquipmentType, &ex.Description, &ex.CreatedAt, &ex.LastUsedAt,
+		&ex.ID, &ex.UserID, &ex.Name, &ex.EquipmentType, &ex.Description, &ex.Archived, &ex.CreatedAt, &ex.LastUsedAt,
 	)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -1059,8 +1059,8 @@ func (r *repository) GetExercise(ctx context.Context, exerciseID int64, userID i
 }
 
 func (r *repository) UpdateExercise(ctx context.Context, exercise *domain.Exercise) error {
-	query := `UPDATE exercises SET name = $1, equipment_type = $2, description = $3 WHERE id = $4 AND user_id = $5`
-	tag, err := r.db.Exec(ctx, query, exercise.Name, exercise.EquipmentType, exercise.Description, exercise.ID, exercise.UserID)
+	query := `UPDATE exercises SET name = $1, equipment_type = $2, description = $3, archived = $4 WHERE id = $5 AND user_id = $6`
+	tag, err := r.db.Exec(ctx, query, exercise.Name, exercise.EquipmentType, exercise.Description, exercise.Archived, exercise.ID, exercise.UserID)
 	if err != nil {
 		return fmt.Errorf("failed to update exercise: %w", err)
 	}
@@ -1097,12 +1097,12 @@ func (r *repository) DeleteExercise(ctx context.Context, exerciseID int64, userI
 
 func (r *repository) SearchExercises(ctx context.Context, userID int64, query string) ([]domain.Exercise, error) {
 	sql := `
-		SELECT e.id, e.user_id, e.name, e.equipment_type, COALESCE(e.description, ''), e.created_at,
+		SELECT e.id, e.user_id, e.name, e.equipment_type, COALESCE(e.description, ''), e.archived, e.created_at,
 		       MAX(s.created_at) as last_used_at
 		FROM exercises e
 		LEFT JOIN sets s ON e.id = s.exercise_id AND s.user_id = $1
 		WHERE e.user_id = $1 AND e.name ILIKE $2
-		GROUP BY e.id, e.user_id, e.name, e.equipment_type, e.description, e.created_at
+		GROUP BY e.id, e.user_id, e.name, e.equipment_type, e.description, e.archived, e.created_at
 		ORDER BY last_used_at DESC NULLS LAST, e.name ASC`
 
 	rows, err := r.db.Query(ctx, sql, userID, "%"+query+"%")
@@ -1114,7 +1114,7 @@ func (r *repository) SearchExercises(ctx context.Context, userID int64, query st
 	var exercises []domain.Exercise
 	for rows.Next() {
 		var ex domain.Exercise
-		if err := rows.Scan(&ex.ID, &ex.UserID, &ex.Name, &ex.EquipmentType, &ex.Description, &ex.CreatedAt, &ex.LastUsedAt); err != nil {
+		if err := rows.Scan(&ex.ID, &ex.UserID, &ex.Name, &ex.EquipmentType, &ex.Description, &ex.Archived, &ex.CreatedAt, &ex.LastUsedAt); err != nil {
 			return nil, fmt.Errorf("failed to scan exercise: %w", err)
 		}
 		exercises = append(exercises, ex)
@@ -1566,16 +1566,17 @@ func (r *repository) ListPersonalRecords(ctx context.Context, userID int64) ([]d
 	return results, nil
 }
 
-// ListExercisesByUsage returns every exercise of the user sorted by how many
-// sets were logged for it (most-logged first), never-used exercises last.
-// Used by the workouts web workout screen's exercise selector.
+// ListExercisesByUsage returns every exercise of the user, archived ones
+// included, sorted by how many sets were logged for it (most-logged first),
+// never-used exercises last. Used by the workouts web workout screen: the
+// selector skips archived exercises, the set table still names them.
 func (r *repository) ListExercisesByUsage(ctx context.Context, userID int64) ([]domain.Exercise, error) {
 	query := `
-		SELECT e.id, e.user_id, e.name, e.equipment_type, COALESCE(e.description, ''), e.created_at
+		SELECT e.id, e.user_id, e.name, e.equipment_type, COALESCE(e.description, ''), e.archived, e.created_at
 		FROM exercises e
 		LEFT JOIN sets s ON s.exercise_id = e.id AND s.user_id = e.user_id
 		WHERE e.user_id = $1
-		GROUP BY e.id, e.user_id, e.name, e.equipment_type, e.description, e.created_at
+		GROUP BY e.id, e.user_id, e.name, e.equipment_type, e.description, e.archived, e.created_at
 		ORDER BY COUNT(s.id) DESC, e.name ASC`
 
 	rows, err := r.db.Query(ctx, query, userID)
@@ -1587,7 +1588,7 @@ func (r *repository) ListExercisesByUsage(ctx context.Context, userID int64) ([]
 	var exercises []domain.Exercise
 	for rows.Next() {
 		var ex domain.Exercise
-		if err := rows.Scan(&ex.ID, &ex.UserID, &ex.Name, &ex.EquipmentType, &ex.Description, &ex.CreatedAt); err != nil {
+		if err := rows.Scan(&ex.ID, &ex.UserID, &ex.Name, &ex.EquipmentType, &ex.Description, &ex.Archived, &ex.CreatedAt); err != nil {
 			return nil, fmt.Errorf("failed to scan exercise: %w", err)
 		}
 		exercises = append(exercises, ex)

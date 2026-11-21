@@ -19,9 +19,11 @@ var EditExerciseMCPDefinition = mcp.Tool{
 		IdempotentHint:  true,
 		Title:           "Edit exercise",
 	},
-	Description: `Edit the name, equipment type, and/or description of an existing exercise.
+	Description: `Edit the name, equipment type, description, and/or archived flag of an existing exercise.
 
-At least one of name, equipment_type, or description must be provided.
+At least one of name, equipment_type, description, or archived must be provided.
+
+Archiving hides a long-unused exercise from list_exercises and the web exercise selector; its sets, history and personal records stay. search_exercises still finds archived exercises (with archived: true) — un-archive one instead of creating a duplicate. Duplicates are cleaned up with merge_exercises, there is no delete.
 
 Equipment types: machine, barbell, dumbbells, bodyweight
 
@@ -30,6 +32,7 @@ Parameters:
 - name: New name (optional)
 - equipment_type: New equipment type (optional)
 - description: New description of form/setup notes (optional); pass an empty string to clear it
+- archived: true to archive, false to un-archive (optional)
 
 Returns the updated exercise object.`,
 }
@@ -39,6 +42,7 @@ type EditExerciseInput struct {
 	Name          string  `json:"name,omitempty" jsonschema:"New exercise name (optional)"`
 	EquipmentType string  `json:"equipment_type,omitempty" jsonschema:"New equipment type (optional): machine|barbell|dumbbells|bodyweight"`
 	Description   *string `json:"description,omitempty" jsonschema:"New description of form/setup notes (optional); empty string clears it"`
+	Archived      *bool   `json:"archived,omitempty" jsonschema:"true archives the exercise, false un-archives it (optional)"`
 }
 
 type EditExerciseOutput struct {
@@ -47,6 +51,7 @@ type EditExerciseOutput struct {
 	Name          string  `json:"name"`
 	EquipmentType string  `json:"equipment_type"`
 	Description   string  `json:"description,omitempty"`
+	Archived      bool    `json:"archived"`
 	CreatedAt     string  `json:"created_at"`
 	LastUsedAt    *string `json:"last_used_at"`
 }
@@ -62,8 +67,8 @@ func EditExercise(ctx context.Context, _ *mcp.CallToolRequest, input EditExercis
 		return nil, EditExerciseOutput{}, fmt.Errorf("user_id not available in context")
 	}
 
-	if strings.TrimSpace(input.Name) == "" && strings.TrimSpace(input.EquipmentType) == "" && input.Description == nil {
-		return nil, EditExerciseOutput{}, fmt.Errorf("at least one of name, equipment_type, or description must be provided")
+	if strings.TrimSpace(input.Name) == "" && strings.TrimSpace(input.EquipmentType) == "" && input.Description == nil && input.Archived == nil {
+		return nil, EditExerciseOutput{}, fmt.Errorf("at least one of name, equipment_type, description, or archived must be provided")
 	}
 
 	if input.EquipmentType != "" && !domain.EquipmentType(input.EquipmentType).IsValid() {
@@ -87,6 +92,9 @@ func EditExercise(ctx context.Context, _ *mcp.CallToolRequest, input EditExercis
 	if input.Description != nil {
 		ex.Description = strings.TrimSpace(*input.Description)
 	}
+	if input.Archived != nil {
+		ex.Archived = *input.Archived
+	}
 
 	if err := db.UpdateExercise(ctx, ex); err != nil {
 		return nil, EditExerciseOutput{}, fmt.Errorf("failed to update exercise: %w", err)
@@ -103,6 +111,7 @@ func EditExercise(ctx context.Context, _ *mcp.CallToolRequest, input EditExercis
 		Name:          updated.Name,
 		EquipmentType: string(updated.EquipmentType),
 		Description:   updated.Description,
+		Archived:      updated.Archived,
 		CreatedAt:     updated.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
 	}
 	if updated.LastUsedAt != nil {

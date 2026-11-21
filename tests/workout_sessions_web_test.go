@@ -21,6 +21,7 @@ import (
 	"personal/action/workout"
 	"personal/domain"
 	"personal/gateways"
+	"personal/util"
 )
 
 // workoutSessionsRouter serves the sessions routes the same way
@@ -161,6 +162,20 @@ func (s *IntegrationTestSuite) TestWorkoutSessions_NewScreen_ExercisesSortedByUs
 	require.NotEqual(s.T(), -1, iNever)
 	assert.Less(s.T(), iOften, iRare)
 	assert.Less(s.T(), iRare, iNever)
+
+	// An archived exercise leaves the selector but still names its sets.
+	archivedID := s.createExercise(ctx, "Retired", "machine")
+	retiredAt := at.Add(time.Second)
+	s.createSet(ctx, wID, archivedID, 12, 30, retiredAt)
+	_, _, err := workout.EditExercise(ctx, nil, workout.EditExerciseInput{ExerciseID: archivedID, Archived: util.Ptr(true)})
+	require.NoError(s.T(), err)
+
+	body = s.getSessionsPage(ctx, "/web/workouts/sessions/new").Body.String()
+	assert.NotContains(s.T(), body, ">Retired")
+	assert.NotContains(s.T(), s.getSessionsPage(ctx, fmt.Sprintf("/web/workouts/sessions/new?exercise_id=%d", archivedID)).Body.String(), fmt.Sprintf(`name="exercise_id" value="%d"`, archivedID))
+	body = s.getSessionsPage(ctx, fmt.Sprintf("/web/workouts/sessions/%d", wID)).Body.String()
+	assert.Contains(s.T(), body, ">Retired<")
+	assert.NotContains(s.T(), body, fmt.Sprintf("?exercise_id=%d", archivedID))
 }
 
 func (s *IntegrationTestSuite) TestWorkoutSessions_Selector_ShowsPreviousWorkoutFirstSet() {

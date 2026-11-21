@@ -8,6 +8,7 @@ import (
 
 	"personal/action/workout"
 	"personal/domain"
+	"personal/util"
 )
 
 func (s *IntegrationTestSuite) TestSearchExercises_ReturnsMatchingExercises() {
@@ -116,4 +117,25 @@ func (s *IntegrationTestSuite) TestSearchExercises_ValidationErrorForEmptyVarian
 	})
 	require.NoError(s.T(), err)
 	assert.NotEmpty(s.T(), output.Error)
+}
+
+func (s *IntegrationTestSuite) TestSearchExercises_ReturnsArchivedWithFlag() {
+	ctx := s.Context()
+
+	_, active, err := workout.CreateExercise(ctx, nil, workout.CreateExerciseInput{Name: "Leg Curl", EquipmentType: "machine"})
+	require.NoError(s.T(), err)
+	_, archived, err := workout.CreateExercise(ctx, nil, workout.CreateExerciseInput{Name: "Seated Leg Curl", EquipmentType: "machine"})
+	require.NoError(s.T(), err)
+	_, _, err = workout.EditExercise(ctx, nil, workout.EditExerciseInput{ExerciseID: archived.ID, Archived: util.Ptr(true)})
+	require.NoError(s.T(), err)
+
+	_, output, err := workout.SearchExercises(ctx, nil, workout.SearchExercisesInput{NameVariants: []string{"leg curl"}})
+	require.NoError(s.T(), err)
+	require.Len(s.T(), output.Exercises, 2)
+	flags := map[int64]bool{}
+	for _, m := range output.Exercises {
+		flags[m.ExerciseID] = m.Archived
+	}
+	assert.False(s.T(), flags[active.ID])
+	assert.True(s.T(), flags[archived.ID])
 }

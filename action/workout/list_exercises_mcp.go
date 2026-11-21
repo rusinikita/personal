@@ -16,7 +16,7 @@ var ListExercisesMCPDefinition = mcp.Tool{
 	},
 	Description: `List exercises sorted by last usage.
 
-This tool returns up to 20 exercises sorted by when they were last used:
+This tool returns up to 20 non-archived exercises sorted by when they were last used (archived ones are found only by search_exercises):
 - Recently used exercises appear first
 - Never-used exercises appear at the end, sorted by name
 - Each exercise includes ID, name, equipment type, description, created timestamp, and last used timestamp

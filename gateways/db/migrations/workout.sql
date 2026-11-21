@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS exercises (
 CREATE INDEX IF NOT EXISTS idx_exercises_user_id ON exercises(user_id);
 
 ALTER TABLE exercises ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- =====================================================
 -- WORKOUTS - Таблица тренировок

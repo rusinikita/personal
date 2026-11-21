@@ -8,6 +8,7 @@ import (
 
 	"personal/action/workout"
 	"personal/domain"
+	"personal/util"
 )
 
 func (s *IntegrationTestSuite) TestListWorkouts_WithSets() {
@@ -110,4 +111,22 @@ func (s *IntegrationTestSuite) TestListWorkouts_WithSets() {
 	assert.Equal(s.T(), exercise1Output.Name, output.Workouts[1].Exercises[0].ExerciseName)
 	assert.Equal(s.T(), "barbell", output.Workouts[1].Exercises[0].EquipmentType)
 	require.Len(s.T(), output.Workouts[1].Exercises[0].Sets, 3)
+}
+
+func (s *IntegrationTestSuite) TestListWorkouts_ArchivedExerciseSetsStillListed() {
+	ctx := s.Context()
+
+	_, ex, err := workout.CreateExercise(ctx, nil, workout.CreateExerciseInput{Name: "Pullover", EquipmentType: "machine"})
+	require.NoError(s.T(), err)
+	_, _, err = workout.LogWorkoutSet(ctx, nil, workout.LogWorkoutSetInput{ExerciseID: ex.ID, Reps: 12, WeightKg: 30})
+	require.NoError(s.T(), err)
+	_, _, err = workout.EditExercise(ctx, nil, workout.EditExerciseInput{ExerciseID: ex.ID, Archived: util.Ptr(true)})
+	require.NoError(s.T(), err)
+
+	_, output, err := workout.ListWorkouts(ctx, nil, workout.ListWorkoutsInput{Limit: 10})
+	require.NoError(s.T(), err)
+	require.Len(s.T(), output.Workouts, 1)
+	require.Len(s.T(), output.Workouts[0].Exercises, 1)
+	assert.Equal(s.T(), "Pullover", output.Workouts[0].Exercises[0].ExerciseName)
+	assert.Len(s.T(), output.Workouts[0].Exercises[0].Sets, 1)
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -532,10 +533,17 @@ func renderSessionPage(c *gin.Context, w *domain.Workout, form setFormData) {
 	}
 	form.ActionURL = screenURL + "/sets"
 
+	// exerciseNames names every exercise, archived ones too, for the set
+	// table; the selector and ?exercise_id only take non-archived ones.
 	exerciseNames := make(map[int64]string, len(exercises))
+	selectable := make([]domain.Exercise, 0, len(exercises))
 	form.Exercises = make([]exerciseOption, 0, len(exercises))
 	for _, ex := range exercises {
 		exerciseNames[ex.ID] = ex.Name
+		if ex.Archived {
+			continue
+		}
+		selectable = append(selectable, ex)
 		option := exerciseOption{
 			Label: ex.Name,
 			URL:   fmt.Sprintf("%s?exercise_id=%d", screenURL, ex.ID),
@@ -546,9 +554,9 @@ func renderSessionPage(c *gin.Context, w *domain.Workout, form setFormData) {
 		form.Exercises = append(form.Exercises, option)
 	}
 
-	// exerciseNames only holds this user's exercises, so a foreign or unknown
-	// id is ignored here.
-	if chosen, err := strconv.ParseInt(c.Query("exercise_id"), 10, 64); err == nil && form.Error == "" && exerciseNames[chosen] != "" {
+	// selectable only holds this user's non-archived exercises, so a foreign,
+	// unknown or archived id is ignored here.
+	if chosen, err := strconv.ParseInt(c.Query("exercise_id"), 10, 64); err == nil && form.Error == "" && slices.ContainsFunc(selectable, func(ex domain.Exercise) bool { return ex.ID == chosen }) {
 		selected = strconv.FormatInt(chosen, 10)
 		form.WeightKg, form.Reps = "", ""
 		set, err := latestFirstSet(ctx, db, userID, chosen, excludeWorkoutID)
@@ -561,7 +569,7 @@ func renderSessionPage(c *gin.Context, w *domain.Workout, form setFormData) {
 		}
 	}
 
-	for i, ex := range exercises {
+	for i, ex := range selectable {
 		if strconv.FormatInt(ex.ID, 10) == selected {
 			form.ExerciseID = selected
 			form.ExerciseLabel = form.Exercises[i].Label
