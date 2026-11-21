@@ -75,8 +75,8 @@ func UpdateIdea(ctx context.Context, _ *mcp.CallToolRequest, input UpdateIdeaInp
 	if idea == nil {
 		return nil, UpdateIdeaOutput{}, fmt.Errorf("idea not found")
 	}
-	if idea.Status == domain.IdeaStatusResolved {
-		return nil, UpdateIdeaOutput{}, fmt.Errorf("idea is resolved and can't be updated")
+	if err := checkIdeaOpen(idea); err != nil {
+		return nil, UpdateIdeaOutput{}, err
 	}
 
 	changed := false
@@ -111,6 +111,15 @@ func UpdateIdea(ctx context.Context, _ *mcp.CallToolRequest, input UpdateIdeaInp
 	}
 
 	return nil, UpdateIdeaOutput{Idea: ideaToResult(*idea)}, nil
+}
+
+// checkIdeaOpen rejects changes to a resolved idea; shared by update_idea
+// and the web edit page.
+func checkIdeaOpen(idea *domain.Idea) error {
+	if idea.Status == domain.IdeaStatusResolved {
+		return fmt.Errorf("idea is resolved and can't be updated")
+	}
+	return nil
 }
 
 func transitionAllowed(from, to domain.IdeaStatus) bool {

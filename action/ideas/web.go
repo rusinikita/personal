@@ -1,13 +1,14 @@
 // Package ideas' web pages: GET /web/ideas is a quick capture form plus the
 // inbox ideas as cards, POST /web/ideas creates an idea, GET
 // /web/ideas/spike shows the spike ideas, GET /web/ideas/search finds ideas
-// in any status.
+// in any status, GET /web/ideas/{id} edits or drops an open idea.
 package ideas
 
 import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -64,10 +65,13 @@ var searchFormTemplate = template.Must(template.New("ideaSearchForm").Parse(sear
 
 // ideaCard is one idea rendered as a Pico <article>; a nil card pads the
 // last grid row. Each paragraph is a list of lines joined by <br>. The
-// footer has Labels on the left and Date on the right.
+// footer has Labels on the left and Date on the right. EditURL (open ideas
+// only) makes the whole card a link to the edit page, with a pencil in its
+// top-right corner.
 type ideaCard struct {
 	Paragraphs [][]string
 	Labels     string
+	EditURL    string
 	Date       string
 }
 
@@ -79,10 +83,11 @@ type cardGridData struct {
 // cardGridSrc lays cards out with Pico's .grid only: every child of one
 // .grid sits in a single row, so each row of cards is its own .grid.
 const cardGridSrc = `{{range .Rows}}<div class="grid">
-{{range .}}{{if .}}<article>
-{{range .Paragraphs}}<p>{{range $i, $line := .}}{{if $i}}<br>{{end}}{{$line}}{{end}}</p>
+{{range .}}{{if .}}{{if .EditURL}}<a href="{{.EditURL}}" style="--pico-color: inherit; --pico-text-decoration: none; color: inherit; text-decoration: none">{{end}}<article style="position: relative">
+{{if .EditURL}}<span style="position: absolute; top: 0.5rem; right: 0.75rem" aria-label="Edit">✎</span>
+{{end}}{{range .Paragraphs}}<p>{{range $i, $line := .}}{{if $i}}<br>{{end}}{{$line}}{{end}}</p>
 {{end}}<footer style="display: flex; justify-content: space-between"><span>{{.Labels}}</span><span>{{.Date}}</span></footer>
-</article>
+</article>{{if .EditURL}}</a>{{end}}
 {{else}}<div></div>
 {{end}}{{end}}</div>
 {{else}}<p>{{.Empty}}</p>
@@ -277,6 +282,9 @@ func newIdeaCard(idea domain.Idea, withStatus bool) *ideaCard {
 		labels = append(labels, fmt.Sprintf("×%d", idea.SurfaceCount))
 	}
 	card := &ideaCard{Labels: strings.Join(labels, " · "), Date: idea.CreatedAt.Format("2006-01-02")}
+	if idea.Status != domain.IdeaStatusResolved {
+		card.EditURL = fmt.Sprintf("/web/ideas/%d", idea.ID)
+	}
 	body := strings.ReplaceAll(idea.Body, "\r\n", "\n")
 	for _, p := range strings.Split(body, "\n\n") {
 		if p = strings.TrimSpace(p); p != "" {
@@ -309,4 +317,162 @@ func writePage(c *gin.Context, status int, title string, content template.HTML) 
 	}); err != nil {
 		c.String(http.StatusInternalServerError, "render error: %v", err)
 	}
+}
+
+// editFormData feeds editFormTemplate. Body is the textarea value, kept as
+// typed when the page is re-rendered with an error.
+type editFormData struct {
+	ID         int64
+	BackURL    string
+	Body       string
+	Resolved   bool
+	Status     string
+	Resolution string
+	Error      string
+}
+
+const editFormSrc = `<p><a href="{{.BackURL}}">← Back</a></p>
+{{if .Error}}<p style="color: var(--pico-del-color)">{{.Error}}</p>{{end}}
+{{if .Resolved}}<p>{{.Body}}</p>
+<p>{{.Status}} · {{.Resolution}}</p>
+{{else}}<form method="POST" action="/web/ideas/{{.ID}}">
+    <label for="idea-body">Idea</label>
+    <textarea id="idea-body" name="body" rows="6" required>{{.Body}}</textarea>
+    <button type="submit">Save</button>
+</form>
+<form method="POST" action="/web/ideas/{{.ID}}/drop">
+    <button type="submit" class="secondary">Drop</button>
+</form>
+{{end}}`
+
+var editFormTemplate = template.Must(template.New("ideaEditForm").Parse(editFormSrc))
+
+// listPageURL is the web page an idea of this status is listed on.
+func listPageURL(status domain.IdeaStatus) string {
+	switch status {
+	case domain.IdeaStatusSpike:
+		return "/web/ideas/spike"
+	case domain.IdeaStatusSomeday, domain.IdeaStatusResolved:
+		return "/web/ideas/search"
+	default:
+		return "/web/ideas"
+	}
+}
+
+// loadWebIdea fetches the idea from the :id param, writing a 404 for a
+// missing, malformed or another user's id.
+func loadWebIdea(c *gin.Context, db gateways.DB) (*domain.Idea, bool) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		c.String(http.StatusNotFound, "idea not found")
+		return nil, false
+	}
+	idea, err := db.GetIdea(c.Request.Context(), id, webui.CurrentUserID(c))
+	if err != nil {
+		c.String(http.StatusInternalServerError, "Failed to load idea: %v", err)
+		return nil, false
+	}
+	if idea == nil {
+		c.String(http.StatusNotFound, "idea not found")
+		return nil, false
+	}
+	return idea, true
+}
+
+func renderEditPage(c *gin.Context, idea *domain.Idea, body, errMsg string) {
+	data := editFormData{
+		ID:       idea.ID,
+		BackURL:  listPageURL(idea.Status),
+		Body:     body,
+		Resolved: idea.Status == domain.IdeaStatusResolved,
+		Status:   string(idea.Status),
+		Error:    errMsg,
+	}
+	if idea.Resolution != nil {
+		data.Resolution = string(*idea.Resolution)
+	}
+	content, err := execute(editFormTemplate, data)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "render error: %v", err)
+		return
+	}
+	status := http.StatusOK
+	if errMsg != "" {
+		status = http.StatusBadRequest
+	}
+	writePage(c, status, "Edit idea", content)
+}
+
+// EditIdeaWebHandler renders GET /web/ideas/{id}: the body textarea with
+// Save and Drop for an open idea, read-only for a resolved one.
+func EditIdeaWebHandler(c *gin.Context) {
+	db := gateways.DBFromContext(c.Request.Context())
+	if db == nil {
+		c.String(http.StatusInternalServerError, "Database not available")
+		return
+	}
+	idea, ok := loadWebIdea(c, db)
+	if !ok {
+		return
+	}
+	renderEditPage(c, idea, idea.Body, "")
+}
+
+// SaveIdeaWebHandler handles POST /web/ideas/{id}: replaces the body of an
+// open idea, then 303 to its list page; errors re-render the edit page.
+func SaveIdeaWebHandler(c *gin.Context) {
+	ctx := c.Request.Context()
+	db := gateways.DBFromContext(ctx)
+	if db == nil {
+		c.String(http.StatusInternalServerError, "Database not available")
+		return
+	}
+	idea, ok := loadWebIdea(c, db)
+	if !ok {
+		return
+	}
+
+	body := c.PostForm("body")
+	if err := checkIdeaOpen(idea); err != nil {
+		renderEditPage(c, idea, idea.Body, err.Error())
+		return
+	}
+	if strings.TrimSpace(body) == "" {
+		renderEditPage(c, idea, body, "body is required")
+		return
+	}
+
+	idea.Body = body
+	if err := db.UpdateIdea(ctx, idea); err != nil {
+		renderEditPage(c, idea, body, fmt.Sprintf("failed to update idea: %v", err))
+		return
+	}
+	c.Redirect(http.StatusSeeOther, listPageURL(idea.Status))
+}
+
+// DropIdeaWebHandler handles POST /web/ideas/{id}/drop: resolves the idea as
+// dropped via the same path as resolve_idea, then 303 to the list page of
+// its status before the drop.
+func DropIdeaWebHandler(c *gin.Context) {
+	ctx := c.Request.Context()
+	db := gateways.DBFromContext(ctx)
+	if db == nil {
+		c.String(http.StatusInternalServerError, "Database not available")
+		return
+	}
+	idea, ok := loadWebIdea(c, db)
+	if !ok {
+		return
+	}
+
+	if err := checkIdeaOpen(idea); err != nil {
+		renderEditPage(c, idea, idea.Body, err.Error())
+		return
+	}
+	backURL := listPageURL(idea.Status)
+	if _, err := resolveIdea(ctx, db, webui.CurrentUserID(c), ResolveIdeaInput{IdeaID: idea.ID, Resolution: string(domain.IdeaResolutionDropped)}); err != nil {
+		renderEditPage(c, idea, idea.Body, err.Error())
+		return
+	}
+	c.Redirect(http.StatusSeeOther, backURL)
 }

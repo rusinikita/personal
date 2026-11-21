@@ -28,7 +28,7 @@ Triggers aren't stored: at spike choice (§3.2 step 9) the agent flags trigger 1
 It replaces the planned «Inbox» service activity (§2.2), where each thought would have been a `value=0` progress point. Nothing is ever hard-deleted: leaving the list means getting a `resolution`.
 
 Interfaces:
-- **Web**: `GET /web/ideas` has a quick capture form (§3.1) plus the `inbox` ideas as cards. `POST /web/ideas` creates an idea. `GET /web/ideas/spike` shows the ideas being spiked this week. `GET /web/ideas/search` finds ideas in any status.
+- **Web**: `GET /web/ideas` has a quick capture form (§3.1) plus the `inbox` ideas as cards. `POST /web/ideas` creates an idea. `GET /web/ideas/spike` shows the ideas being spiked this week. `GET /web/ideas/search` finds ideas in any status. `GET /web/ideas/{id}` edits an open idea: `POST /web/ideas/{id}` replaces its `body`, `POST /web/ideas/{id}/drop` removes it from the lists by resolving it as `dropped` (the web "delete").
 - **MCP**: `create_idea` (when the user dictates, §5.1), `list_ideas`, `search_ideas` (find similar ideas by text), `update_idea` (append text, change status), `resolve_idea`.
 
 Out of scope: notes on activities, the diary, retro summaries. Those stay progress points.
@@ -98,7 +98,7 @@ graph TB
     Agent[AI agent via MCP]
 
     subgraph App[personal app]
-        Web["GET /web/ideas<br/>POST /web/ideas<br/>GET /web/ideas/spike<br/>GET /web/ideas/search"]
+        Web["GET /web/ideas<br/>POST /web/ideas<br/>GET /web/ideas/spike<br/>GET /web/ideas/search<br/>GET, POST /web/ideas/{id}<br/>POST /web/ideas/{id}/drop"]
         MCP["create_idea<br/>list_ideas<br/>search_ideas<br/>update_idea<br/>resolve_idea"]
         Repo[Repository]
     end
@@ -106,7 +106,7 @@ graph TB
     DB[(PostgreSQL: ideas)]
     Progress[(steps / activities / activity_progress)]
 
-    User -->|quick capture, search| Web
+    User -->|quick capture, search, edit, drop| Web
     User -->|dictates, reviews| Agent
     Agent --> MCP
     Web --> Repo
@@ -260,6 +260,19 @@ Grid of `spike` idea cards, newest first, same cards as the main page: body, `<f
 ### GET /web/ideas/search
 Search input joined with a «Search» button (`q`, comma-separated phrases). Empty `q` → the 50 newest ideas in any status. Non-empty `q` → same search as `search_ideas` over every status, ranked by match count, then newest first; more than 5 phrases → inline error. Cards: body, `<footer>` with status, resolution and `×N` on the left and created date on the right. Link back to `/web/ideas`.
 
+On all three card pages, the whole card of an open idea is a link to `GET /web/ideas/{id}` (the `<article>` wrapped in an `<a>`, text keeps its normal color, no underline), with a pencil icon (✎) in its top-right corner. A resolved idea's card is not a link and has no pencil. Plain HTML with inline styles only, no JS.
+
+### GET /web/ideas/{id}
+Edit page for one idea: back link to its list page, a textarea with the full `body` and a «Save» button posting to `POST /web/ideas/{id}`, then a separate form with a «Drop» button posting to `POST /web/ideas/{id}/drop`. A resolved idea shows its body, status and resolution without the forms. 404 for a missing or another user's idea.
+
+The list page of an idea is picked by its status: `inbox` → `/web/ideas`, `spike` → `/web/ideas/spike`, `someday` → `/web/ideas/search`.
+
+### POST /web/ideas/{id}
+Replaces the idea's `body` with the form's text (unlike `update_idea`, which only appends) and `303` redirects to its list page. Shares the "idea is open" check with `update_idea`. Empty body or a resolved idea → re-render the edit page with an inline error, nothing changed. 404 for a missing or another user's idea.
+
+### POST /web/ideas/{id}/drop
+Resolves the idea as `dropped` through the same validation and `ResolveIdea` call as `resolve_idea`, then `303` redirects to the list page of its status before the drop. Nothing is hard-deleted. A resolved idea → re-render the edit page with an inline error. 404 for a missing or another user's idea.
+
 ## Configuration
 
 - **Append separator**: `"\n\n"` between the existing `body` and the appended text
@@ -285,6 +298,8 @@ Search input joined with a «Search» button (`q`, comma-separated phrases). Emp
 - `TestCreateStep_CreatedByProgressPoint` (in `tests/progress_steps_test.go`): link saved; other user's point or a point of another activity fails
 - `TestIdeasWeb`: `GET /web/ideas` shows `inbox` ideas as cards with created date and the spike and search links, hides `someday` / `spike` / resolved, shows surface count; `POST /web/ideas` creates and redirects `303`; empty body re-renders with an error and creates nothing
 - `TestIdeasSpikeWeb`: shows `spike` ideas as cards, newest first, with the back link; hides `inbox` / `someday` / resolved and other user's ideas
+- `TestIdeasEditWeb`: open idea cards on the main, spike and search pages are wrapped in a link to the edit page and show the pencil, a resolved card in search has neither; GET shows the body in the textarea; POST replaces the body (`updated_at` changes, status kept) and redirects `303` to the list page of its status (`inbox`, `spike`, `someday` each); empty body re-renders with an error, body unchanged; resolved idea: GET shows no forms, POST re-renders with an error, body unchanged; unknown or another user's idea → 404 on GET and POST
+- `TestIdeasDropWeb`: drop sets `status=resolved`, `resolution=dropped`, `resolved_at` and redirects `303` to the list page of its previous status; the dropped idea disappears from `/web/ideas`; dropping a resolved idea re-renders with an error, resolution unchanged; unknown or another user's idea → 404
 - `TestIdeasSearchWeb`: no `q` shows the 50 newest ideas of any status with status and resolution in the footer (51st oldest is hidden); `q` with two comma-separated phrases finds ideas matching either, case-insensitive, resolved included; more than 5 phrases shows an error; other user's ideas not shown
 
 ## Follow-ups after implementation
@@ -297,6 +312,8 @@ Search input joined with a «Search» button (`q`, comma-separated phrases). Emp
 
 ## Changelog
 
+- **21-11-26** — the whole open-idea card links to the edit page and shows a pencil in its top-right corner, instead of an «Edit» link in the footer (HTTP Handlers, E2E Tests)
+- **21-11-26** — web editing of an idea's body and dropping it (resolution `dropped`) from an edit page linked from open idea cards (Overview, Architecture Diagrams, HTTP Handlers, E2E Tests)
 - **17-10-26** — the lifecycle reference points to the database document «Ритуалы и процесс» instead of the removed embedded file (Overview)
 - **03-10-26** — migrated to the new spec template: removed Best Practices Applied and the sequence diagrams together with every reference to them; Configuration narrowed to constants; added Changelog (Architecture Diagrams, Configuration, Changelog)
 - **29-09-26** — web UI reworked into inbox cards, a spike page and a search page (Overview, Architecture Diagrams, Go Code Structure, HTTP Handlers, E2E Tests)

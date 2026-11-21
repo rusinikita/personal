@@ -57,52 +57,63 @@ func ResolveIdea(ctx context.Context, _ *mcp.CallToolRequest, input ResolveIdeaI
 		return nil, ResolveIdeaOutput{}, fmt.Errorf("user_id not available in context")
 	}
 
+	resolved, err := resolveIdea(ctx, db, userID, input)
+	if err != nil {
+		return nil, ResolveIdeaOutput{}, err
+	}
+
+	return nil, ResolveIdeaOutput{Idea: ideaToResult(*resolved)}, nil
+}
+
+// resolveIdea validates and applies a resolution; shared by resolve_idea and
+// the web drop button.
+func resolveIdea(ctx context.Context, db gateways.DB, userID int64, input ResolveIdeaInput) (*domain.Idea, error) {
 	resolution := domain.IdeaResolution(input.Resolution)
 	if !validResolutions[resolution] {
-		return nil, ResolveIdeaOutput{}, fmt.Errorf("invalid resolution %q", input.Resolution)
+		return nil, fmt.Errorf("invalid resolution %q", input.Resolution)
 	}
 
 	idea, err := db.GetIdea(ctx, input.IdeaID, userID)
 	if err != nil {
-		return nil, ResolveIdeaOutput{}, fmt.Errorf("database error: %w", err)
+		return nil, fmt.Errorf("database error: %w", err)
 	}
 	if idea == nil {
-		return nil, ResolveIdeaOutput{}, fmt.Errorf("idea not found")
+		return nil, fmt.Errorf("idea not found")
 	}
 
 	if idea.Status == domain.IdeaStatusResolved {
 		if *idea.Resolution != domain.IdeaResolutionBlocked {
-			return nil, ResolveIdeaOutput{}, fmt.Errorf("idea is already resolved as %s", *idea.Resolution)
+			return nil, fmt.Errorf("idea is already resolved as %s", *idea.Resolution)
 		}
 		if !reResolvableFromBlocked[resolution] {
-			return nil, ResolveIdeaOutput{}, fmt.Errorf("a blocked idea can only be re-resolved as promoted, dropped or expired")
+			return nil, fmt.Errorf("a blocked idea can only be re-resolved as promoted, dropped or expired")
 		}
 	} else if resolution == domain.IdeaResolutionBlocked && idea.Status != domain.IdeaStatusSpike {
-		return nil, ResolveIdeaOutput{}, fmt.Errorf("blocked is only allowed from spike")
+		return nil, fmt.Errorf("blocked is only allowed from spike")
 	}
 
 	if resolution != domain.IdeaResolutionMerged && input.MergedIntoID != nil {
-		return nil, ResolveIdeaOutput{}, fmt.Errorf("merged_into_id is only allowed for merged")
+		return nil, fmt.Errorf("merged_into_id is only allowed for merged")
 	}
 	if resolution != domain.IdeaResolutionPromoted && input.ResolvedProgressPointID != nil {
-		return nil, ResolveIdeaOutput{}, fmt.Errorf("resolved_progress_point_id is only allowed for promoted")
+		return nil, fmt.Errorf("resolved_progress_point_id is only allowed for promoted")
 	}
 
 	switch resolution {
 	case domain.IdeaResolutionMerged:
 		if err := checkMergeTarget(ctx, db, userID, idea.ID, input.MergedIntoID); err != nil {
-			return nil, ResolveIdeaOutput{}, err
+			return nil, err
 		}
 	case domain.IdeaResolutionPromoted:
 		if input.ResolvedProgressPointID == nil {
-			return nil, ResolveIdeaOutput{}, fmt.Errorf("resolved_progress_point_id is required for promoted")
+			return nil, fmt.Errorf("resolved_progress_point_id is required for promoted")
 		}
 		point, err := db.GetProgress(ctx, *input.ResolvedProgressPointID, userID)
 		if err != nil {
-			return nil, ResolveIdeaOutput{}, fmt.Errorf("database error: %w", err)
+			return nil, fmt.Errorf("database error: %w", err)
 		}
 		if point == nil {
-			return nil, ResolveIdeaOutput{}, fmt.Errorf("progress point not found")
+			return nil, fmt.Errorf("progress point not found")
 		}
 	}
 
@@ -115,15 +126,14 @@ func ResolveIdea(ctx context.Context, _ *mcp.CallToolRequest, input ResolveIdeaI
 		ResolvedAt:              time.Now(),
 	})
 	if err != nil {
-		return nil, ResolveIdeaOutput{}, fmt.Errorf("failed to resolve idea: %w", err)
+		return nil, fmt.Errorf("failed to resolve idea: %w", err)
 	}
 
 	resolved, err := db.GetIdea(ctx, idea.ID, userID)
 	if err != nil {
-		return nil, ResolveIdeaOutput{}, fmt.Errorf("failed to fetch resolved idea: %w", err)
+		return nil, fmt.Errorf("failed to fetch resolved idea: %w", err)
 	}
-
-	return nil, ResolveIdeaOutput{Idea: ideaToResult(*resolved)}, nil
+	return resolved, nil
 }
 
 func checkMergeTarget(ctx context.Context, db gateways.DB, userID, ideaID int64, targetID *int64) error {

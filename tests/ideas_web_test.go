@@ -1,7 +1,8 @@
 package tests
 
-// Covers GET /web/ideas, POST /web/ideas, GET /web/ideas/spike and
-// GET /web/ideas/search from
+// Covers GET /web/ideas, POST /web/ideas, GET /web/ideas/spike,
+// GET /web/ideas/search and the edit page (GET, POST /web/ideas/{id},
+// POST /web/ideas/{id}/drop) from
 // docs/functions/ideas-spec.md.
 
 import (
@@ -37,6 +38,9 @@ func (s *IntegrationTestSuite) ideasRouter(ctx context.Context) *gin.Engine {
 	r.POST("/web/ideas", ideas.CreateIdeaWebHandler)
 	r.GET("/web/ideas/spike", ideas.SpikeIdeasWebHandler)
 	r.GET("/web/ideas/search", ideas.SearchIdeasWebHandler)
+	r.GET("/web/ideas/:id", ideas.EditIdeaWebHandler)
+	r.POST("/web/ideas/:id", ideas.SaveIdeaWebHandler)
+	r.POST("/web/ideas/:id/drop", ideas.DropIdeaWebHandler)
 	return r
 }
 
@@ -156,7 +160,7 @@ func (s *IntegrationTestSuite) TestIdeasSpikeWeb() {
 	require.Equal(s.T(), http.StatusOK, w.Code)
 	html := w.Body.String()
 	assert.Contains(s.T(), html, `href="/web/ideas"`)
-	assert.Equal(s.T(), 2, strings.Count(html, "<article>"))
+	assert.Equal(s.T(), 2, strings.Count(html, "<article"))
 	assert.Contains(s.T(), html, "<span></span><span>"+now.Add(-time.Hour).Format("2006-01-02")+"</span></footer>")
 	newerIdx := strings.Index(html, "<p>newer spike thought</p>")
 	require.Greater(s.T(), newerIdx, -1)
@@ -186,7 +190,7 @@ func (s *IntegrationTestSuite) TestIdeasSearchWeb() {
 		html := w.Body.String()
 		assert.Contains(s.T(), html, `<fieldset role="group">`)
 		assert.Contains(s.T(), html, `href="/web/ideas"`)
-		assert.Equal(s.T(), 50, strings.Count(html, "<article>"))
+		assert.Equal(s.T(), 50, strings.Count(html, "<article"))
 		assert.Contains(s.T(), html, "<p>blocked latest idea</p>\n<footer style=\"display: flex; justify-content: space-between\"><span>resolved · blocked</span>")
 		assert.Contains(s.T(), html, "<p>latest idea 50</p>\n<footer style=\"display: flex; justify-content: space-between\"><span>inbox</span>")
 		assert.Contains(s.T(), html, "latest idea 02")
@@ -211,7 +215,7 @@ func (s *IntegrationTestSuite) TestIdeasSearchWeb() {
 		require.Equal(s.T(), http.StatusOK, w.Code)
 		html := w.Body.String()
 		assert.Contains(s.T(), html, `value=" sail , , yacht "`)
-		assert.Equal(s.T(), 3, strings.Count(html, "<article>"))
+		assert.Equal(s.T(), 3, strings.Count(html, "<article"))
 		assert.Contains(s.T(), html, "<p>yacht trip</p>\n<footer style=\"display: flex; justify-content: space-between\"><span>resolved · dropped</span>")
 		assert.Contains(s.T(), html, "<p>sail the yacht around</p>\n<footer style=\"display: flex; justify-content: space-between\"><span>inbox · ×2</span>")
 		assert.NotContains(s.T(), html, "unrelated thought")
@@ -226,5 +230,164 @@ func (s *IntegrationTestSuite) TestIdeasSearchWeb() {
 		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
 		assert.Contains(s.T(), w.Body.String(), "maximum 5 comma-separated phrases allowed")
 		assert.NotContains(s.T(), w.Body.String(), "<article>")
+	})
+}
+
+func (s *IntegrationTestSuite) postIdeaForm(r *gin.Engine, target string, form url.Values) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func (s *IntegrationTestSuite) TestIdeasEditWeb() {
+	ctx := s.Context()
+	now := time.Now()
+	r := s.ideasRouter(ctx)
+
+	s.Run("open idea cards are links with a pencil, resolved cards aren't", func() {
+		inbox := s.createIdea(ctx, "linked inbox idea", now)
+		spike := s.createIdea(ctx, "linked spike idea", now)
+		s.setIdeaStatus(ctx, spike, domain.IdeaStatusSpike)
+		someday := s.createIdea(ctx, "linked someday idea", now)
+		s.setIdeaStatus(ctx, someday, domain.IdeaStatusSomeday)
+		dropped := s.createIdea(ctx, "linked dropped idea", now)
+		s.resolveIdea(ctx, dropped, domain.IdeaResolutionDropped, now)
+
+		// cardStart is everything from the card's link up to its first paragraph.
+		cardStart := func(id int64, body string) string {
+			return fmt.Sprintf(`<a href="/web/ideas/%d" style="--pico-color: inherit; --pico-text-decoration: none; color: inherit; text-decoration: none"><article style="position: relative">`+"\n"+
+				`<span style="position: absolute; top: 0.5rem; right: 0.75rem" aria-label="Edit">✎</span>`+"\n"+
+				`<p>%s</p>`, id, body)
+		}
+		assert.Contains(s.T(), s.getIdeasPage(r, "/web/ideas").Body.String(), cardStart(inbox, "linked inbox idea"))
+		assert.Contains(s.T(), s.getIdeasPage(r, "/web/ideas/spike").Body.String(), cardStart(spike, "linked spike idea"))
+		search := s.getIdeasPage(r, "/web/ideas/search?q=linked").Body.String()
+		assert.Contains(s.T(), search, cardStart(someday, "linked someday idea"))
+		assert.NotContains(s.T(), search, fmt.Sprintf(`href="/web/ideas/%d"`, dropped))
+		assert.Contains(s.T(), search, "<article style=\"position: relative\">\n<p>linked dropped idea</p>", "resolved card has no link and no pencil")
+	})
+
+	s.Run("GET shows the body in the textarea", func() {
+		id := s.createIdea(ctx, "edit me please", now)
+
+		w := s.getIdeasPage(r, fmt.Sprintf("/web/ideas/%d", id))
+
+		require.Equal(s.T(), http.StatusOK, w.Code)
+		html := w.Body.String()
+		assert.Contains(s.T(), html, ">edit me please</textarea>")
+		assert.Contains(s.T(), html, fmt.Sprintf(`action="/web/ideas/%d"`, id))
+		assert.Contains(s.T(), html, fmt.Sprintf(`action="/web/ideas/%d/drop"`, id))
+		assert.Contains(s.T(), html, `href="/web/ideas"`, "back link to the inbox")
+	})
+
+	s.Run("POST replaces the body and redirects to the list page of its status", func() {
+		for status, page := range map[domain.IdeaStatus]string{
+			domain.IdeaStatusInbox:   "/web/ideas",
+			domain.IdeaStatusSpike:   "/web/ideas/spike",
+			domain.IdeaStatusSomeday: "/web/ideas/search",
+		} {
+			id := s.createIdea(ctx, "old body "+string(status), now.Add(-time.Hour))
+			if status != domain.IdeaStatusInbox {
+				s.setIdeaStatus(ctx, id, status)
+			}
+			before := s.getIdea(ctx, id)
+
+			w := s.postIdeaForm(r, fmt.Sprintf("/web/ideas/%d", id), url.Values{"body": {"new body " + string(status)}})
+
+			assert.Equal(s.T(), http.StatusSeeOther, w.Code)
+			assert.Equal(s.T(), page, w.Header().Get("Location"))
+			after := s.getIdea(ctx, id)
+			assert.Equal(s.T(), "new body "+string(status), after.Body, "body is replaced, not appended")
+			assert.Equal(s.T(), status, after.Status)
+			assert.True(s.T(), after.UpdatedAt.After(before.UpdatedAt))
+		}
+	})
+
+	s.Run("empty body re-renders with an error and keeps the body", func() {
+		id := s.createIdea(ctx, "keep this body", now)
+
+		w := s.postIdeaForm(r, fmt.Sprintf("/web/ideas/%d", id), url.Values{"body": {"  "}})
+
+		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
+		assert.Contains(s.T(), w.Body.String(), "body is required")
+		assert.Equal(s.T(), "keep this body", s.getIdea(ctx, id).Body)
+	})
+
+	s.Run("resolved idea shows no forms and can't be saved", func() {
+		id := s.createIdea(ctx, "resolved body", now)
+		s.resolveIdea(ctx, id, domain.IdeaResolutionDropped, now)
+
+		w := s.getIdeasPage(r, fmt.Sprintf("/web/ideas/%d", id))
+		require.Equal(s.T(), http.StatusOK, w.Code)
+		html := w.Body.String()
+		assert.Contains(s.T(), html, "resolved body")
+		assert.Contains(s.T(), html, "resolved · dropped")
+		assert.NotContains(s.T(), html, "<textarea")
+		assert.NotContains(s.T(), html, "/drop")
+
+		w = s.postIdeaForm(r, fmt.Sprintf("/web/ideas/%d", id), url.Values{"body": {"changed"}})
+		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
+		assert.Contains(s.T(), w.Body.String(), "idea is resolved")
+		assert.Equal(s.T(), "resolved body", s.getIdea(ctx, id).Body)
+	})
+
+	s.Run("unknown or another user's idea is 404", func() {
+		foreign := s.createIdea(s.otherUserContext(ctx), "foreign idea", now)
+		for _, target := range []string{fmt.Sprintf("/web/ideas/%d", foreign), "/web/ideas/999999999"} {
+			assert.Equal(s.T(), http.StatusNotFound, s.getIdeasPage(r, target).Code, target)
+			assert.Equal(s.T(), http.StatusNotFound, s.postIdeaForm(r, target, url.Values{"body": {"x"}}).Code, target)
+		}
+		other, err := s.Repo().GetIdea(ctx, foreign, gateways.UserIDFromContext(ctx)+1)
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), "foreign idea", other.Body)
+	})
+}
+
+func (s *IntegrationTestSuite) TestIdeasDropWeb() {
+	ctx := s.Context()
+	now := time.Now()
+	r := s.ideasRouter(ctx)
+
+	s.Run("drop resolves as dropped and redirects to the previous list page", func() {
+		inbox := s.createIdea(ctx, "drop me inbox", now)
+		spike := s.createIdea(ctx, "drop me spike", now)
+		s.setIdeaStatus(ctx, spike, domain.IdeaStatusSpike)
+
+		w := s.postIdeaForm(r, fmt.Sprintf("/web/ideas/%d/drop", inbox), url.Values{})
+		assert.Equal(s.T(), http.StatusSeeOther, w.Code)
+		assert.Equal(s.T(), "/web/ideas", w.Header().Get("Location"))
+		dropped := s.getIdea(ctx, inbox)
+		assert.Equal(s.T(), domain.IdeaStatusResolved, dropped.Status)
+		require.NotNil(s.T(), dropped.Resolution)
+		assert.Equal(s.T(), domain.IdeaResolutionDropped, *dropped.Resolution)
+		assert.NotNil(s.T(), dropped.ResolvedAt)
+		assert.NotContains(s.T(), s.getIdeasPage(r, "/web/ideas").Body.String(), "drop me inbox")
+
+		w = s.postIdeaForm(r, fmt.Sprintf("/web/ideas/%d/drop", spike), url.Values{})
+		assert.Equal(s.T(), http.StatusSeeOther, w.Code)
+		assert.Equal(s.T(), "/web/ideas/spike", w.Header().Get("Location"))
+	})
+
+	s.Run("dropping a resolved idea re-renders with an error", func() {
+		id := s.createIdea(ctx, "already expired", now)
+		s.resolveIdea(ctx, id, domain.IdeaResolutionExpired, now)
+
+		w := s.postIdeaForm(r, fmt.Sprintf("/web/ideas/%d/drop", id), url.Values{})
+
+		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
+		assert.Contains(s.T(), w.Body.String(), "idea is resolved")
+		assert.Equal(s.T(), domain.IdeaResolutionExpired, *s.getIdea(ctx, id).Resolution)
+	})
+
+	s.Run("unknown or another user's idea is 404", func() {
+		foreign := s.createIdea(s.otherUserContext(ctx), "foreign drop", now)
+		for _, target := range []string{fmt.Sprintf("/web/ideas/%d/drop", foreign), "/web/ideas/999999999/drop"} {
+			assert.Equal(s.T(), http.StatusNotFound, s.postIdeaForm(r, target, url.Values{}).Code, target)
+		}
+		other, err := s.Repo().GetIdea(ctx, foreign, gateways.UserIDFromContext(ctx)+1)
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), domain.IdeaStatusInbox, other.Status)
 	})
 }

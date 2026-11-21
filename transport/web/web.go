@@ -96,12 +96,16 @@ func Register(router gin.IRouter, db gateways.DB, authDisabled bool) {
 	// Pre-rename e-ink URL, kept because the physical display still points at it.
 	router.GET("/web/goals/eink", achievements.LegacyEinkRedirectWebHandler)
 
-	// Ideas — quick capture form plus the inbox cards, the spike ideas, and
-	// a search over every status; reviews and resolutions stay MCP-only.
+	// Ideas — quick capture form plus the inbox cards, the spike ideas, a
+	// search over every status, and an edit page with body edit and drop;
+	// other reviews and resolutions stay MCP-only.
 	router.GET("/web/ideas", webAuth, dbMiddleware(db), ideas.IdeasWebHandler)
 	router.POST("/web/ideas", webAuth, dbMiddleware(db), ideas.CreateIdeaWebHandler)
 	router.GET("/web/ideas/spike", webAuth, dbMiddleware(db), ideas.SpikeIdeasWebHandler)
 	router.GET("/web/ideas/search", webAuth, dbMiddleware(db), ideas.SearchIdeasWebHandler)
+	router.GET("/web/ideas/:id", webAuth, dbMiddleware(db), ideas.EditIdeaWebHandler)
+	router.POST("/web/ideas/:id", webAuth, dbMiddleware(db), ideas.SaveIdeaWebHandler)
+	router.POST("/web/ideas/:id/drop", webAuth, dbMiddleware(db), ideas.DropIdeaWebHandler)
 
 	// Docs — user-owned markdown documents stored in the database,
 	// read and edited one chunk at a time on a single document page.
