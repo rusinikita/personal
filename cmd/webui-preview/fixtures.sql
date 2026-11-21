@@ -4,10 +4,10 @@
 -- always have data.
 
 -- =====================================================
--- Users (login: preview / preview)
+-- Users (login: user / 1234)
 -- =====================================================
 INSERT INTO users (id, name, password_hash, settings) VALUES
-    (1, 'preview', '$2a$10$D54hJUpbKGt.2hh4z0DVx.stBtTnnvDOuVFVeJaCgLDe5eGxH1fKe', '{"manifest_doc_id": 2, "max_active_activities": 5}');
+    (1, 'user', '$2a$10$AlJcmtaB/e9NCntstjXhOOGUZykVIKt4E7CBk2YmnIjzLd1GcI/52', '{"manifest_doc_id": 2, "max_active_activities": 5}');
 
 -- =====================================================
 -- Progress

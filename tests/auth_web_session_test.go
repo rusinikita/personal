@@ -28,6 +28,9 @@ func (s *IntegrationTestSuite) setupWebSessionAuth(userID int64) {
 	s.createLoginUser(userID, "alice", "s3cret")
 	t.Setenv("JWT_SECRET", "test-jwt-secret")
 	t.Setenv("BASE_URL", "http://localhost:8081")
+	t.Setenv("OAUTH_CLIENT_ID", "")
+	t.Setenv("OAUTH_CLIENT_SECRET", "")
+	t.Setenv("OAUTH_CLIENT_REDIRECT_URIS", "")
 	auth.InitializeAuth()
 }
 

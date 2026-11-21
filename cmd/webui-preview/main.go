@@ -3,9 +3,8 @@
 // eyeballed in a browser without the production database or Telegram
 // credentials the full app (main.go) requires. Migrations and fixtures.sql are
 // applied once and cached as a template snapshot; every start restores it.
-// Auth still runs for real against the fixture user (login preview / preview):
-// set JWT_SECRET (e.g. in .env.local) the same way main.go requires, unless
-// AUTH_DISABLED is set.
+// Auth always runs for real against the fixture user (login user / 1234), with
+// its own local BASE_URL and JWT secret; AUTH_DISABLED is ignored.
 package main
 
 import (
@@ -44,10 +43,14 @@ func main() {
 		log.Println("Error loading .env.local file", err)
 	}
 
-	authDisabled := os.Getenv("AUTH_DISABLED") != ""
-	if !authDisabled {
-		auth.InitializeAuth()
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8082"
 	}
+
+	os.Setenv("BASE_URL", "http://localhost:"+port)
+	os.Setenv("JWT_SECRET", "webui-preview")
+	auth.InitializeAuth()
 
 	ctx := context.Background()
 	conn, err := startDatabase(ctx)
@@ -61,12 +64,7 @@ func main() {
 	gin.SetMode(gin.DebugMode)
 	router := gin.Default()
 
-	web.Register(router, repo, authDisabled)
-
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8082"
-	}
+	web.Register(router, repo, false)
 
 	log.Printf("webui preview running at http://localhost:%s/web/design-system", port)
 	if err := router.Run(":" + port); err != nil {
