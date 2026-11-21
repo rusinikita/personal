@@ -472,8 +472,8 @@ func setFormDataFromPost(c *gin.Context, errMsg string) setFormData {
 	}
 }
 
-// renderSessionPage renders the workout screen: the set form, then (for an
-// existing workout) its sets in logging order. w is nil for the new screen.
+// renderSessionPage renders the workout screen: the set form, the selected
+// exercise's chart, then (for an existing workout) its sets in logging order. w is nil for the new screen.
 // On a re-render with an error the form keeps the posted values; otherwise
 // it is prefilled with the workout's last set (exercise, weight, reps), so
 // the next set of the same exercise is a single submit. A valid ?exercise_id
@@ -569,10 +569,12 @@ func renderSessionPage(c *gin.Context, w *domain.Workout, form setFormData) {
 		}
 	}
 
+	var selectedExercise *domain.Exercise
 	for i, ex := range selectable {
 		if strconv.FormatInt(ex.ID, 10) == selected {
 			form.ExerciseID = selected
 			form.ExerciseLabel = form.Exercises[i].Label
+			selectedExercise = &selectable[i]
 		}
 	}
 
@@ -580,6 +582,17 @@ func renderSessionPage(c *gin.Context, w *domain.Workout, form setFormData) {
 	if err != nil {
 		c.String(http.StatusInternalServerError, "render error: %v", err)
 		return
+	}
+
+	if selectedExercise != nil {
+		chartSets, err := db.ListExerciseSets(ctx, userID, selectedExercise.ID, exerciseHistoryWorkoutsLimit)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "Failed to load exercise sets: %v", err)
+			return
+		}
+		if len(chartSets) > 0 {
+			content += renderExerciseChart(*selectedExercise, chartSets)
+		}
 	}
 
 	if len(workoutSets) > 0 {

@@ -336,11 +336,13 @@ Empty workout screen: the set-adding form (exercise dropdown of non-archived exe
 
 The exercise field is a Pico `<details class="dropdown">` (no JS, same pattern as the header user menu) whose items are links to the current screen with `?exercise_id=N`; the chosen exercise is posted through a hidden `exercise_id` input, and the closed field shows the same label as its dropdown item. With a valid `exercise_id`, the page selects that exercise and fills weight and reps from the first set of its latest workout, found through `GetExerciseHistory` + `ListSetsByExerciseAndWorkouts`, so older workouts count even when the item label is empty because of the 10-workout window. The workout on screen is skipped, same as in labels. The fill replaces anything prefilled or typed; a field the source set doesn't have, or an exercise with no earlier set, stays empty. An unknown, malformed or another user's `exercise_id` is ignored.
 
+Below the form: the chart of the selected exercise — the same dual-axis chart as on `/web/workouts/:id` (weight and reps, one point per workout, its first set, latest 100 workouts via `ListExerciseSets`, the workout on screen included), built by one shared function used by both pages. The selected exercise is the one in the form's `exercise_id` (from `?exercise_id`, the prefill, or the posted form on a re-render after a validation error). No exercise selected, or an exercise with no sets → no chart.
+
 ### POST /web/workouts/sessions/new/sets
 Logs the first set of a new workout: validates the form, closes any still-open workout, creates the workout and the set, redirects to `/web/workouts/sessions/{workout_id}`. On a validation error re-renders the `new` screen with an inline error and creates nothing.
 
 ### GET /web/workouts/sessions/:id
-Workout screen for an existing workout: header with the workout date, the set-adding form posting to `/web/workouts/sessions/{id}/sets` (prefilled with this workout's last set: exercise, weight, reps, unless `?exercise_id=N` picks an exercise, same dropdown and prefill as on the `new` screen; dropdown items labelled with the first set of the previous workout, this workout excluded), then this workout's sets in logging order. 404s if the workout doesn't exist or doesn't belong to the current user.
+Workout screen for an existing workout: header with the workout date, the set-adding form posting to `/web/workouts/sessions/{id}/sets` (prefilled with this workout's last set: exercise, weight, reps, unless `?exercise_id=N` picks an exercise, same dropdown and prefill as on the `new` screen; dropdown items labelled with the first set of the previous workout, this workout excluded), the selected exercise's chart (same as on the `new` screen), then this workout's sets in logging order. 404s if the workout doesn't exist or doesn't belong to the current user.
 
 ### POST /web/workouts/sessions/:id/sets
 Adds a set to the given workout (created_at = now), redirects back to its workout screen. Validation errors re-render the workout screen with an inline error; 404 for a missing/foreign workout.
@@ -362,6 +364,7 @@ In `tests/workout_sessions_web_test.go`:
 - `TestWorkoutSessions_Selector_ShowsPreviousWorkoutFirstSet`: exercise A logged in an older workout (60×10) and a newer one (80×8, then 80×6), exercise B bodyweight (12 reps), exercise C never logged, exercise D logged only in a workout older than the last 10 → on `/new` items read "A — 80 kg × 8", "B — 12 reps", "C", "D"; on the newer workout's own screen A's item reads "A — 60 kg × 10" (current workout excluded); another user's sets never show up
 - `TestWorkoutSessions_Dropdown_LinksToScreenWithExercise`: items link to `/new?exercise_id=N` on the new screen and `/{id}?exercise_id=N` on a workout screen
 - `TestWorkoutSessions_ChooseExercise_*`: new screen fills the first set of the latest workout, not a later set, and the closed field shows the item label with the set; workout on screen is excluded and its last set is replaced; exercise logged only outside the last 10 workouts still fills with an empty label; bodyweight fills reps only; duration-only set or no history selects the exercise with empty fields; unknown, malformed and another user's id are ignored; POST with the chosen exercise logs the set
+- `TestWorkoutSessions_ExerciseChart`: exercise A logged in two earlier workouts (60×10 then 60×8; 80×8) and in the workout on screen (85×6) → workout screen with A prefilled shows A's chart with points 60/10, 80/8, 85/6, oldest first; `?exercise_id=B` switches the chart to B; `/new` without a selection and an exercise with no sets render no chart; another user's sets are absent
 - `TestWorkoutSessions_FirstSet_CreatesWorkoutAndRedirects`: POST `/new/sets` → one new workout with one set (weight, reps), 302 to `/web/workouts/sessions/{id}`; a still-open older workout gets closed
 - `TestWorkoutSessions_AddSet_ToExistingWorkout`: POST `/{id}/sets` → set added to that workout, no new workout, redirect back
 - `TestWorkoutSessions_Validation`: missing exercise / missing reps → 200 with inline error, nothing created
@@ -411,6 +414,7 @@ In `tests/workout_search_exercises_test.go`:
 
 ## Changelog
 
+- **21-11-26** — workout screens (`new` and `:id`) show the selected exercise's dual-axis chart below the form, shared with the exercise page (HTTP Handlers, E2E Tests)
 - **21-11-26** — `archived` flag on exercises, set via `edit_exercise`; archived exercises hidden from `list_exercises` and the web selector, history and records kept (Architecture Diagrams, Database Schema, Go Code Structure, MCP Tools, HTTP Handlers, E2E Tests)
 - **01-11-26** — closed exercise field shows the full item label with the previous set, not only the name (HTTP Handlers, E2E Tests)
 - **01-11-26** — workout screen exercise selector replaced by a no-JS dropdown of links with `?exercise_id=N` that prefills weight and reps from the first set of the exercise's latest workout (Architecture Diagrams, HTTP Handlers, E2E Tests)

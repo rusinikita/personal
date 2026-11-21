@@ -493,6 +493,65 @@ func (s *IntegrationTestSuite) TestWorkoutSessions_WorkoutScreen() {
 	assert.NotContains(s.T(), body, ">90 kg × 3</td>", "sets of another workout must not be shown")
 }
 
+func (s *IntegrationTestSuite) TestWorkoutSessions_ExerciseChart() {
+	ctx := s.Context()
+	now := time.Now()
+	benchID := s.createExercise(ctx, "Bench Press", "barbell")
+	squatID := s.createExercise(ctx, "Squat", "barbell")
+	emptyID := s.createExercise(ctx, "Never Logged", "barbell")
+
+	at1 := now.AddDate(0, 0, -14)
+	w1 := s.createWorkout(ctx, at1)
+	s.createSet(ctx, w1, benchID, 10, 60, at1)
+	s.createSet(ctx, w1, benchID, 8, 60, at1.Add(time.Minute))
+	at2 := now.AddDate(0, 0, -7)
+	w2 := s.createWorkout(ctx, at2)
+	s.createSet(ctx, w2, benchID, 8, 80, at2)
+	s.createSet(ctx, w2, squatID, 5, 100, at2.Add(time.Minute))
+	at3 := now.Add(-time.Hour)
+	current := s.createWorkout(ctx, at3)
+	s.createSet(ctx, current, benchID, 6, 85, at3)
+
+	otherCtx := s.otherUserContext(ctx)
+	// The other user's set references this user's exercise, so it has to go
+	// before the suite truncates this user's data.
+	defer func() {
+		require.NoError(s.T(), s.dbMaintainer.TruncateUserData(context.Background(), gateways.UserIDFromContext(otherCtx)))
+	}()
+	s.createSet(otherCtx, s.createWorkout(otherCtx, now.AddDate(0, 0, -3)), benchID, 9, 99, now.AddDate(0, 0, -3))
+
+	screen := fmt.Sprintf("/web/workouts/sessions/%d", current)
+
+	w := s.getSessionsPage(ctx, screen)
+	require.Equal(s.T(), http.StatusOK, w.Code)
+	body := w.Body.String()
+	assert.Equal(s.T(), 1, strings.Count(body, "<canvas id="), "one chart for the selected exercise")
+	assert.Contains(s.T(), body, fmt.Sprintf(`<canvas id="chart-weight-reps-%d"`, benchID))
+	assert.Contains(s.T(), body, "data: [60,80,85]", "first set per workout, oldest first, current workout included, another user's sets excluded")
+	assert.Contains(s.T(), body, "data: [10,8,6]")
+	iForm := strings.Index(body, "</form>")
+	iChart := strings.Index(body, "<canvas id=")
+	iSets := strings.Index(body, ">85 kg × 6</td>")
+	require.NotEqual(s.T(), -1, iSets)
+	assert.Less(s.T(), iForm, iChart, "chart goes below the form")
+	assert.Less(s.T(), iChart, iSets, "chart goes above the workout's sets")
+
+	w = s.getSessionsPage(ctx, fmt.Sprintf("%s?exercise_id=%d", screen, squatID))
+	require.Equal(s.T(), http.StatusOK, w.Code)
+	body = w.Body.String()
+	assert.Contains(s.T(), body, fmt.Sprintf(`<canvas id="chart-weight-reps-%d"`, squatID), "?exercise_id switches the chart")
+	assert.NotContains(s.T(), body, fmt.Sprintf(`<canvas id="chart-weight-reps-%d"`, benchID))
+	assert.Contains(s.T(), body, "data: [100]")
+
+	w = s.getSessionsPage(ctx, "/web/workouts/sessions/new")
+	require.Equal(s.T(), http.StatusOK, w.Code)
+	assert.NotContains(s.T(), w.Body.String(), "<canvas id=", "no exercise selected — no chart")
+
+	w = s.getSessionsPage(ctx, fmt.Sprintf("/web/workouts/sessions/new?exercise_id=%d", emptyID))
+	require.Equal(s.T(), http.StatusOK, w.Code)
+	assert.NotContains(s.T(), w.Body.String(), "<canvas id=", "exercise with no sets — no chart")
+}
+
 func (s *IntegrationTestSuite) TestWorkoutSessions_UnknownOrForeignWorkout_404s() {
 	ctx := s.Context()
 	exID := s.createExercise(ctx, "Bench Press", "barbell")

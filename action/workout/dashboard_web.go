@@ -121,6 +121,41 @@ func PersonalRecordsWebHandler(c *gin.Context) {
 	}
 }
 
+// renderExerciseChart renders the exercise's dual-axis chart — weight on the
+// left axis, reps on the right, one point per workout (its first set). sets
+// must be oldest-to-newest, as ListExerciseSets returns them. Shared by the
+// exercise drill-down and the workout screen.
+func renderExerciseChart(exercise domain.Exercise, sets []domain.Set) template.HTML {
+	seen := map[int64]bool{}
+	points := make([]webui.DualAxisChartPoint, 0, len(sets))
+	for _, s := range sets {
+		if seen[s.WorkoutID] {
+			continue
+		}
+		seen[s.WorkoutID] = true
+		if s.WeightKg <= 0 && s.Reps <= 0 {
+			continue
+		}
+		point := webui.DualAxisChartPoint{Label: s.CreatedAt.Format("2006-01-02")}
+		if s.WeightKg > 0 {
+			weight := s.WeightKg
+			point.Left = &weight
+		}
+		if s.Reps > 0 {
+			reps := float64(s.Reps)
+			point.Right = &reps
+		}
+		points = append(points, point)
+	}
+	return webui.RenderDualAxisChart(webui.DualAxisChartData{
+		ID:              fmt.Sprintf("chart-weight-reps-%d", exercise.ID),
+		Title:           exercise.Name + " — weight and reps of the first set per workout",
+		LeftSeriesName:  "Weight (kg)",
+		RightSeriesName: "Reps",
+		Points:          points,
+	})
+}
+
 // ExerciseDetailWebHandler renders GET /web/workouts/{id}: a drill-down with
 // personal-record stat tiles, one dual-axis chart (weight left, reps right,
 // one point per workout — its first set) and the set history table, built
@@ -168,29 +203,11 @@ func ExerciseDetailWebHandler(c *gin.Context) {
 	// is the workouts oldest-to-newest.
 	setsByWorkout := map[int64][]domain.Set{}
 	var workoutOrder []int64
-	points := make([]webui.DualAxisChartPoint, 0, len(sets))
 	for _, s := range sets {
 		if _, seen := setsByWorkout[s.WorkoutID]; !seen {
 			workoutOrder = append(workoutOrder, s.WorkoutID)
 		}
 		setsByWorkout[s.WorkoutID] = append(setsByWorkout[s.WorkoutID], s)
-		// Only the workout's first set becomes a chart point.
-		if len(setsByWorkout[s.WorkoutID]) > 1 {
-			continue
-		}
-		if s.WeightKg <= 0 && s.Reps <= 0 {
-			continue
-		}
-		point := webui.DualAxisChartPoint{Label: s.CreatedAt.Format("2006-01-02")}
-		if s.WeightKg > 0 {
-			weight := s.WeightKg
-			point.Left = &weight
-		}
-		if s.Reps > 0 {
-			reps := float64(s.Reps)
-			point.Right = &reps
-		}
-		points = append(points, point)
 	}
 
 	setCount := int64(len(sets))
@@ -210,15 +227,7 @@ func ExerciseDetailWebHandler(c *gin.Context) {
 		Stats:       stats,
 	}
 
-	chart := webui.DualAxisChartData{
-		ID:              fmt.Sprintf("chart-weight-reps-%d", exerciseID),
-		Title:           exercise.Name + " — weight and reps of the first set per workout",
-		LeftSeriesName:  "Weight (kg)",
-		RightSeriesName: "Reps",
-		Points:          points,
-	}
-
-	content := webui.RenderDetailView(detail) + webui.RenderDualAxisChart(chart)
+	content := webui.RenderDetailView(detail) + renderExerciseChart(*exercise, sets)
 
 	if len(sets) > 0 {
 		rows := make([]webui.TableRow, 0, len(sets))
