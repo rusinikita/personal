@@ -150,7 +150,7 @@ func isLoopbackHost(host string) bool {
 
 // redirectURIAllowed checks redirectURI against the document's redirect_uris.
 // Loopback URIs match with the port ignored; any other URI must match exactly
-// and share the client_id host.
+// and, for CIMD clients, share the client_id host.
 func redirectURIAllowed(metadata *ClientMetadata, redirectURI string) bool {
 	target, err := url.Parse(redirectURI)
 	if err != nil || target.Fragment != "" || target.Host == "" {
@@ -169,6 +169,10 @@ func redirectURIAllowed(metadata *ClientMetadata, redirectURI string) bool {
 			}
 		}
 		return false
+	}
+
+	if isStaticClient(metadata.ClientID) {
+		return slices.Contains(metadata.RedirectURIs, redirectURI)
 	}
 
 	clientURL, err := url.Parse(metadata.ClientID)

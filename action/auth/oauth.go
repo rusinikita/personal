@@ -43,6 +43,12 @@ func InitializeAuth() {
 		log.Fatal("JWT_SECRET environment variable not set")
 	}
 	jwtSecret = []byte(jwtSecretEnv)
+
+	staticClient, err := LoadStaticClient()
+	if err != nil {
+		log.Fatalf("static OAuth client: %v", err)
+	}
+	StaticOAuthClient = staticClient
 }
 
 // MCPResourceURL is the protected resource: the audience of every access token.
@@ -102,6 +108,10 @@ type authorizationServerMetadata struct {
 
 // WellKnownHandler serves `/.well-known/oauth-authorization-server`.
 func WellKnownHandler(c *gin.Context) {
+	authMethods := []string{"none"}
+	if StaticOAuthClient != nil {
+		authMethods = append(authMethods, "client_secret_post", "client_secret_basic")
+	}
 	c.JSON(http.StatusOK, authorizationServerMetadata{
 		Issuer:                                     BaseAuthURL,
 		AuthorizationEndpoint:                      BaseAuthURL + "/oauth/authorize",
@@ -109,7 +119,7 @@ func WellKnownHandler(c *gin.Context) {
 		ResponseTypesSupported:                     []string{"code"},
 		ResponseModesSupported:                     []string{"query"},
 		GrantTypesSupported:                        []string{"authorization_code", "refresh_token"},
-		TokenEndpointAuthMethodsSupported:          []string{"none"},
+		TokenEndpointAuthMethodsSupported:          authMethods,
 		CodeChallengeMethodsSupported:              []string{"S256"},
 		ScopesSupported:                            []string{"offline_access"},
 		ClientIDMetadataDocumentSupported:          true,

@@ -58,7 +58,7 @@ func readAuthorizeRequest(c *gin.Context) authorizeRequest {
 func AuthorizeHandler(c *gin.Context) {
 	req := readAuthorizeRequest(c)
 
-	metadata, err := fetchClientMetadata(c.Request.Context(), req.ClientID)
+	metadata, err := resolveClient(c.Request.Context(), req.ClientID)
 	if err != nil {
 		renderAuthorizeError(c, "Invalid client: "+err.Error())
 		return
@@ -188,15 +188,20 @@ const oauthLoginContentSrc = `<h1>Authorize {{.ClientHost}}</h1>
 var oauthLoginTemplate = template.Must(template.New("oauthLogin").Parse(oauthLoginContentSrc))
 
 // renderOAuthLoginPage renders the login form that doubles as the consent
-// screen: it names the client by its client_id host and shows the redirect host.
+// screen: it names the client by its client_id host (the static client by
+// its ID) and shows the redirect host.
 func renderOAuthLoginPage(c *gin.Context, status int, req authorizeRequest, errMsg string) {
-	clientURL, _ := url.Parse(req.ClientID)
+	clientName := req.ClientID
+	if !isStaticClient(req.ClientID) {
+		clientURL, _ := url.Parse(req.ClientID)
+		clientName = clientURL.Hostname()
+	}
 	redirectURL, _ := url.Parse(req.RedirectURI)
 
 	var content strings.Builder
 	if err := oauthLoginTemplate.Execute(&content, oauthLoginPageData{
 		Request:      req,
-		ClientHost:   clientURL.Hostname(),
+		ClientHost:   clientName,
 		RedirectHost: redirectURL.Host,
 		Loopback:     isLoopbackHost(redirectURL.Hostname()),
 		Error:        errMsg,

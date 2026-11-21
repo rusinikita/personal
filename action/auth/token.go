@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -16,27 +17,69 @@ import (
 	"personal/gateways"
 )
 
-// TokenHandler serves `POST /oauth/token` for public clients: the
-// authorization_code and refresh_token grants.
+// TokenHandler serves `POST /oauth/token`: the authorization_code and
+// refresh_token grants. CIMD clients are public; the static client must
+// authenticate with its secret.
 func TokenHandler(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 
-	if c.PostForm("client_secret") != "" {
-		tokenError(c, http.StatusUnauthorized, "invalid_client", "only public clients are supported")
+	clientID, ok := authenticateClient(c)
+	if !ok {
 		return
 	}
 
 	switch c.PostForm("grant_type") {
 	case "authorization_code":
-		exchangeAuthorizationCode(c)
+		exchangeAuthorizationCode(c, clientID)
 	case "refresh_token":
-		exchangeRefreshToken(c)
+		exchangeRefreshToken(c, clientID)
 	default:
 		tokenError(c, http.StatusBadRequest, "unsupported_grant_type", "grant_type must be authorization_code or refresh_token")
 	}
 }
 
-func exchangeAuthorizationCode(c *gin.Context) {
+// authenticateClient returns the client_id of the request. The static client
+// must send its secret via client_secret_post or client_secret_basic; any
+// other client must send none. On failure it writes invalid_client.
+func authenticateClient(c *gin.Context) (string, bool) {
+	clientID, secret := c.PostForm("client_id"), c.PostForm("client_secret")
+	if basicID, basicSecret, hasBasic := c.Request.BasicAuth(); hasBasic {
+		if secret != "" {
+			c.Header("WWW-Authenticate", `Basic realm="oauth"`)
+			tokenError(c, http.StatusUnauthorized, "invalid_client", "conflicting client credentials")
+			return "", false
+		}
+		// RFC 6749 2.3.1: Basic credentials are form-urlencoded first.
+		if id, err := url.QueryUnescape(basicID); err == nil {
+			basicID = id
+		}
+		if sec, err := url.QueryUnescape(basicSecret); err == nil {
+			basicSecret = sec
+		}
+		if clientID != "" && clientID != basicID {
+			c.Header("WWW-Authenticate", `Basic realm="oauth"`)
+			tokenError(c, http.StatusUnauthorized, "invalid_client", "conflicting client credentials")
+			return "", false
+		}
+		clientID, secret = basicID, basicSecret
+	}
+
+	if isStaticClient(clientID) {
+		if !staticSecretMatches(secret) {
+			c.Header("WWW-Authenticate", `Basic realm="oauth"`)
+			tokenError(c, http.StatusUnauthorized, "invalid_client", "invalid client secret")
+			return "", false
+		}
+		return clientID, true
+	}
+	if secret != "" {
+		tokenError(c, http.StatusUnauthorized, "invalid_client", "this client is public and must not send a secret")
+		return "", false
+	}
+	return clientID, true
+}
+
+func exchangeAuthorizationCode(c *gin.Context, clientID string) {
 	ctx := c.Request.Context()
 	db := gateways.DBFromContext(ctx)
 
@@ -49,7 +92,7 @@ func exchangeAuthorizationCode(c *gin.Context) {
 		tokenError(c, http.StatusBadRequest, "invalid_grant", "invalid or expired authorization code")
 		return
 	}
-	if c.PostForm("client_id") != code.ClientID {
+	if clientID != code.ClientID {
 		tokenError(c, http.StatusBadRequest, "invalid_grant", "authorization code was issued to another client")
 		return
 	}
@@ -69,7 +112,7 @@ func exchangeAuthorizationCode(c *gin.Context) {
 	issueTokens(c, code.ClientID, code.UserID, code.Resource, uuid.New(), "")
 }
 
-func exchangeRefreshToken(c *gin.Context) {
+func exchangeRefreshToken(c *gin.Context, clientID string) {
 	ctx := c.Request.Context()
 	db := gateways.DBFromContext(ctx)
 
@@ -78,7 +121,7 @@ func exchangeRefreshToken(c *gin.Context) {
 		tokenError(c, http.StatusInternalServerError, "server_error", "failed to read refresh token")
 		return
 	}
-	if token == nil || !token.ExpiresAt.After(time.Now()) || c.PostForm("client_id") != token.ClientID {
+	if token == nil || !token.ExpiresAt.After(time.Now()) || clientID != token.ClientID {
 		tokenError(c, http.StatusBadRequest, "invalid_grant", "invalid, expired or revoked refresh token")
 		return
 	}

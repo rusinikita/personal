@@ -59,7 +59,11 @@ func (s *IntegrationTestSuite) newOAuthFixture(userID int64) *oauthFixture {
 	s.createLoginUser(userID, "alice", "s3cret")
 	t.Setenv("JWT_SECRET", oauthJWTSecret)
 	t.Setenv("BASE_URL", oauthBaseURL)
+	t.Setenv("OAUTH_CLIENT_ID", "")
+	t.Setenv("OAUTH_CLIENT_SECRET", "")
+	t.Setenv("OAUTH_CLIENT_REDIRECT_URIS", "")
 	auth.InitializeAuth()
+	t.Cleanup(func() { auth.StaticOAuthClient = nil })
 
 	f := &oauthFixture{s: s, userID: userID, handlers: map[string]http.HandlerFunc{}, fetches: map[string]int{}}
 
@@ -769,6 +773,202 @@ func (s *IntegrationTestSuite) TestAuth_Refresh_Rejected() {
 			s.Equal("invalid_grant", res.Error)
 		})
 	}
+}
+
+// --- Static client ----------------------------------------------------------
+
+const (
+	staticClientID       = "gemini"
+	staticClientSecret   = "static-s3cret"
+	staticClientRedirect = "https://gemini.test/oauth/callback"
+)
+
+// withStaticClient configures the static client through its env vars.
+func (f *oauthFixture) withStaticClient() {
+	t := f.s.T()
+	t.Setenv("OAUTH_CLIENT_ID", staticClientID)
+	t.Setenv("OAUTH_CLIENT_SECRET", staticClientSecret)
+	t.Setenv("OAUTH_CLIENT_REDIRECT_URIS", staticClientRedirect+", http://localhost/cb")
+	auth.InitializeAuth()
+	require.NotNil(t, auth.StaticOAuthClient)
+}
+
+func staticAuthorizeParams() url.Values {
+	return authorizeParams(staticClientID, map[string]string{"redirect_uri": staticClientRedirect})
+}
+
+func staticCodeForm(code string) url.Values {
+	form := codeExchangeForm(staticClientID, code)
+	form.Set("redirect_uri", staticClientRedirect)
+	form.Set("client_secret", staticClientSecret)
+	return form
+}
+
+func (f *oauthFixture) tokenWithBasic(form url.Values, id, secret string) (int, tokenResponse) {
+	req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(url.QueryEscape(id), url.QueryEscape(secret))
+	w := httptest.NewRecorder()
+	f.router.ServeHTTP(w, req)
+	var res tokenResponse
+	require.NoError(f.s.T(), json.Unmarshal(w.Body.Bytes(), &res), w.Body.String())
+	return w.Code, res
+}
+
+func (s *IntegrationTestSuite) TestAuth_StaticClient_WellKnown() {
+	f := s.newOAuthFixture(s.UserID())
+
+	authMethods := func() any {
+		var meta map[string]any
+		s.Require().NoError(json.Unmarshal(f.get("/.well-known/oauth-authorization-server").Body.Bytes(), &meta))
+		return meta["token_endpoint_auth_methods_supported"]
+	}
+
+	s.Equal([]any{"none"}, authMethods(), "not configured")
+	f.withStaticClient()
+	s.Equal([]any{"none", "client_secret_post", "client_secret_basic"}, authMethods(), "configured")
+}
+
+func (s *IntegrationTestSuite) TestAuth_StaticClient_Config() {
+	tests := []struct {
+		name    string
+		id      string
+		secret  string
+		uris    string
+		wantErr bool
+	}{
+		{name: "all unset, no client"},
+		{name: "secret missing", id: "gemini", uris: staticClientRedirect, wantErr: true},
+		{name: "redirect URIs missing", id: "gemini", secret: "x", wantErr: true},
+		{name: "only secret", secret: "x", wantErr: true},
+		{name: "ID is a URL", id: "https://gemini.test/client", secret: "x", uris: staticClientRedirect, wantErr: true},
+		{name: "relative redirect URI", id: "gemini", secret: "x", uris: "/callback", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		s.Run(tt.name, func() {
+			s.T().Setenv("OAUTH_CLIENT_ID", tt.id)
+			s.T().Setenv("OAUTH_CLIENT_SECRET", tt.secret)
+			s.T().Setenv("OAUTH_CLIENT_REDIRECT_URIS", tt.uris)
+
+			client, err := auth.LoadStaticClient()
+
+			if tt.wantErr {
+				s.Error(err)
+			} else {
+				s.NoError(err)
+			}
+			s.Nil(client)
+		})
+	}
+}
+
+func (s *IntegrationTestSuite) TestAuth_StaticClient_Authorize() {
+	f := s.newOAuthFixture(s.UserID())
+	f.withStaticClient()
+
+	s.Run("GET shows static client ID, no fetch", func() {
+		w := f.getAuthorize(staticAuthorizeParams())
+
+		s.Require().Equal(http.StatusOK, w.Code, w.Body.String())
+		s.Contains(w.Body.String(), "Authorize "+staticClientID)
+		s.Contains(w.Body.String(), "gemini.test")
+		s.Empty(f.fetches)
+	})
+
+	s.Run("unlisted redirect URI, no redirect", func() {
+		w := f.getAuthorize(authorizeParams(staticClientID, map[string]string{"redirect_uri": "https://gemini.test/other"}))
+
+		s.Equal(http.StatusBadRequest, w.Code)
+		s.Empty(w.Header().Get("Location"))
+	})
+}
+
+func (s *IntegrationTestSuite) TestAuth_StaticClient_Token() {
+	userID := s.UserID()
+	f := s.newOAuthFixture(userID)
+	f.withStaticClient()
+
+	s.Run("client_secret_post", func() {
+		status, res := f.token(staticCodeForm(f.obtainCode(staticAuthorizeParams())))
+
+		s.Require().Equal(http.StatusOK, status, res.Error)
+		s.Equal(http.StatusOK, f.callMCP(res.AccessToken).Code)
+	})
+
+	s.Run("client_secret_basic", func() {
+		form := staticCodeForm(f.obtainCode(staticAuthorizeParams()))
+		form.Del("client_id")
+		form.Del("client_secret")
+
+		status, res := f.tokenWithBasic(form, staticClientID, staticClientSecret)
+
+		s.Require().Equal(http.StatusOK, status, res.Error)
+		s.NotEmpty(res.AccessToken)
+	})
+
+	rejected := []struct {
+		name   string
+		mutate func(form url.Values)
+	}{
+		{name: "missing secret", mutate: func(form url.Values) { form.Del("client_secret") }},
+		{name: "wrong secret", mutate: func(form url.Values) { form.Set("client_secret", "nope") }},
+	}
+	for _, tt := range rejected {
+		s.Run(tt.name, func() {
+			form := staticCodeForm(f.obtainCode(staticAuthorizeParams()))
+			tt.mutate(form)
+
+			status, res := f.token(form)
+
+			s.Equal(http.StatusUnauthorized, status)
+			s.Equal("invalid_client", res.Error)
+		})
+	}
+
+	s.Run("wrong secret via basic", func() {
+		form := staticCodeForm(f.obtainCode(staticAuthorizeParams()))
+		form.Del("client_id")
+		form.Del("client_secret")
+
+		status, res := f.tokenWithBasic(form, staticClientID, "nope")
+
+		s.Equal(http.StatusUnauthorized, status)
+		s.Equal("invalid_client", res.Error)
+	})
+}
+
+func (s *IntegrationTestSuite) TestAuth_StaticClient_Refresh() {
+	f := s.newOAuthFixture(s.UserID())
+	f.withStaticClient()
+
+	status, tokens := f.token(staticCodeForm(f.obtainCode(staticAuthorizeParams())))
+	s.Require().Equal(http.StatusOK, status, tokens.Error)
+
+	status, res := f.token(refreshForm(staticClientID, tokens.RefreshToken))
+	s.Equal(http.StatusUnauthorized, status, "refresh without secret")
+	s.Equal("invalid_client", res.Error)
+
+	form := refreshForm(staticClientID, tokens.RefreshToken)
+	form.Set("client_secret", staticClientSecret)
+	status, res = f.token(form)
+	s.Require().Equal(http.StatusOK, status, res.Error)
+	s.NotEqual(tokens.RefreshToken, res.RefreshToken)
+}
+
+func (s *IntegrationTestSuite) TestAuth_StaticClient_CIMDClientUnaffected() {
+	f := s.newOAuthFixture(s.UserID())
+	f.withStaticClient()
+	clientID, _ := f.addClient()
+
+	res := f.obtainTokens(clientID)
+	s.NotEmpty(res.AccessToken)
+
+	form := codeExchangeForm(clientID, f.obtainCode(authorizeParams(clientID, nil)))
+	form.Set("client_secret", staticClientSecret)
+	status, bad := f.token(form)
+	s.Equal(http.StatusUnauthorized, status, "public client sending a secret")
+	s.Equal("invalid_client", bad.Error)
 }
 
 // --- Middleware -------------------------------------------------------------
