@@ -4,10 +4,12 @@
 
 The `action/auth` package covers two independent login flows that share one user store (the `users` table, see `profile-spec.md`) and one JWT secret:
 
-1. **OAuth 2.1 Authorization Server** — protects the MCP endpoint (`/app/mcp`) for Claude and ChatGPT. The server acts as its own provider: Authorization Code flow with required S256 PKCE, a short-lived bearer JWT access token and a stored, rotating refresh token. No third-party identity provider is involved. It is not an OpenID provider: no ID token, no UserInfo, no OIDC scopes.
+1. **OAuth 2.1 Authorization Server** — protects the MCP endpoint (`/app/mcp`) for Claude, ChatGPT and Gemini. The server acts as its own provider: Authorization Code flow with required S256 PKCE, a short-lived bearer JWT access token and a stored, rotating refresh token. No third-party identity provider is involved. It is not an OpenID provider: no ID token, no UserInfo, no OIDC scopes.
 2. **Web Session Login** — a shared, cookie-based login for human browser access to the *new* `/web/*` dashboards (Money, Progress browse, Workouts, Navigation home page — each its own backlog item, built on top of this) plus `/money/import`. It replaces the inconsistent per-page auth that existed before: `/money/import` used to run its own HTTP Basic Auth with `IMPORT_USERNAME`/`IMPORT_PASSWORD` (now retired).
 
-**Clients are identified only by Client ID Metadata Documents (CIMD).** A `client_id` is an HTTPS URL of the client's own JSON document, fetched on authorization. There is no client registration, no client table and no client secret: every client is public and relies on PKCE. Only `client_id` URLs on the allowed hosts (`claude.ai`, `chatgpt.com`) are accepted, so an unknown client cannot start the flow at all and the server never fetches an arbitrary URL. Claude and ChatGPT both pick CIMD when the metadata advertises it; Dynamic Client Registration (DCR) is not offered, so a client without CIMD support cannot connect.
+**Clients are identified by Client ID Metadata Documents (CIMD), plus one optional static client.** A CIMD `client_id` is an HTTPS URL of the client's own JSON document, fetched on authorization. CIMD clients are public: no client secret, they rely on PKCE. Only `client_id` URLs on the allowed hosts (`claude.ai`, `chatgpt.com`) are accepted, so an unknown client cannot start the flow at all and the server never fetches an arbitrary URL. Claude and ChatGPT both pick CIMD when the metadata advertises it.
+
+**Static client** — for clients without CIMD support (Gemini), which ask for a pre-registered client ID and secret instead. One confidential client is defined by env vars (`OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_CLIENT_REDIRECT_URIS`); the user types the ID and secret into the client once. All users of that client share it and are told apart by their login, the same way all Claude users share the `claude.ai` client. It still requires S256 PKCE and additionally authenticates with its secret at the token endpoint. There is no client table and Dynamic Client Registration (DCR) is not offered.
 
 Authorization codes and refresh tokens live in Postgres, so a restart or deploy loses nothing; expiry is an `expires_at` column checked on read. Fetched client documents are cached in memory only.
 
@@ -23,7 +25,7 @@ Bearer tokens carry `aud` (the MCP URL) and the middleware requires it, so a web
 
 ### Entity Relation Diagram
 
-`client_id` is the client's CIMD URL; there is no client table to reference.
+`client_id` is the client's CIMD URL or the static client ID; there is no client table to reference.
 
 ```mermaid
 erDiagram
@@ -52,10 +54,12 @@ erDiagram
 ```mermaid
 graph TD
     Client[Claude / ChatGPT] -->|discovery, token| OAuth[action/auth OAuth server]
+    Gemini[Gemini, static client] -->|token with client secret| OAuth
     User[User browser] -->|OAuth login form| OAuth
     OAuth -->|fetch CIMD, allowed hosts only| CIMD["Client metadata documents (claude.ai, chatgpt.com)"]
     User -->|web login, session cookie| Web["/web/* pages"]
     Client -->|Bearer JWT| MCP["/app/mcp"]
+    Gemini -->|Bearer JWT| MCP
     OAuth --> DB[(Postgres)]
     Web --> DB
     MCP --> DB
@@ -134,6 +138,14 @@ type ClientMetadata struct {
     TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
 }
 
+// StaticClient is the one confidential client loaded from env vars at
+// startup; nil when OAUTH_CLIENT_ID is not set.
+type StaticClient struct {
+    ClientID     string
+    ClientSecret string
+    RedirectURIs []string
+}
+
 // Claims are the custom JWT claims of both the OAuth access token and the
 // web session cookie. UserName is only consumed by the web session flow
 // (rendered into the shell's user menu, see webui-spec.md). Access tokens
@@ -167,7 +179,7 @@ DeleteExpiredOAuthState(ctx context.Context) error
 ## HTTP Handlers
 
 ### WellKnownHandler
-`GET /.well-known/oauth-authorization-server` (and the `*path` variant) — RFC 8414 metadata: `client_id_metadata_document_supported: true`, `none` as the only token endpoint auth method, S256 as the only PKCE method, `authorization_code` and `refresh_token` grants, only `offline_access` in scopes (ChatGPT requests every advertised OIDC scope), `authorization_response_iss_parameter_supported: true`. No `registration_endpoint`. The `issuer` is exactly `BASE_URL`, the same string as in the protected resource metadata. OIDC-only fields (`subject_types_supported`, `id_token_signing_alg_values_supported`) are dropped.
+`GET /.well-known/oauth-authorization-server` (and the `*path` variant) — RFC 8414 metadata: `client_id_metadata_document_supported: true`, `none` as the token endpoint auth method (plus `client_secret_post` and `client_secret_basic` when the static client is configured), S256 as the only PKCE method, `authorization_code` and `refresh_token` grants, only `offline_access` in scopes (ChatGPT requests every advertised OIDC scope), `authorization_response_iss_parameter_supported: true`. No `registration_endpoint`. The `issuer` is exactly `BASE_URL`, the same string as in the protected resource metadata. OIDC-only fields (`subject_types_supported`, `id_token_signing_alg_values_supported`) are dropped.
 
 ### ProtectedResourceHandler
 `GET /.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/*path` — RFC 9728 document with `resource` equal to the MCP URL (`BASE_URL` + `/app/mcp`) and this server in `authorization_servers`. Replaces the old reuse of `WellKnownHandler` on this route.
@@ -175,14 +187,17 @@ DeleteExpiredOAuthState(ctx context.Context) error
 ### Client metadata fetch
 Used by `AuthorizeHandler`. Accepts a `client_id` only if it is an `https` URL on port 443 whose host is on the allowed list. Fetches it without following redirects, with a timeout and a size limit, and requires a JSON body whose `client_id` equals the URL exactly and whose `token_endpoint_auth_method` is `none` or absent. Successful documents are cached in memory; a failed fetch is not cached.
 
+### Static client
+Loaded on startup from `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` and `OAUTH_CLIENT_REDIRECT_URIS`. All three unset means no static client; only some of them set, an ID that is a URL, or a redirect URI that is not an absolute URL fails startup. A `client_id` equal to `OAUTH_CLIENT_ID` is resolved to the static client and never fetched; any other goes through the client metadata fetch. Its `redirect_uri` must be listed in `OAUTH_CLIENT_REDIRECT_URIS` (loopback port ignored, no same-host rule).
+
 ### AuthorizeHandler
-`GET/POST /oauth/authorize` — requires a valid client document, an S256 `code_challenge`, and a `redirect_uri` listed in the document's `redirect_uris`. Loopback redirect URIs (`localhost` and `127.0.0.1`) match with the port ignored; any other redirect URI must also share the `client_id` host. `resource`, when sent, must equal the MCP URL (absent means the MCP URL). GET renders the login page; POST validates username/password against the `users` table (`GetUser` by `Name` + bcrypt compare), stores the code with the challenge and `resource`, and redirects with URL-encoded `code`, `state` and `iss` (RFC 9207). Invalid client or redirect URI is shown as an error page, never redirected to; other errors are redirected with `error`, `state` and `iss`.
+`GET/POST /oauth/authorize` — requires a valid client document or the static client, an S256 `code_challenge`, and a `redirect_uri` listed in the document's `redirect_uris`. Loopback redirect URIs (`localhost` and `127.0.0.1`) match with the port ignored; any other redirect URI must also share the `client_id` host. `resource`, when sent, must equal the MCP URL (absent means the MCP URL). GET renders the login page; POST validates username/password against the `users` table (`GetUser` by `Name` + bcrypt compare), stores the code with the challenge and `resource`, and redirects with URL-encoded `code`, `state` and `iss` (RFC 9207). Invalid client or redirect URI is shown as an error page, never redirected to; other errors are redirected with `error`, `state` and `iss`.
 
 ### LoginPageHandler
-Renders the login form used by `AuthorizeHandler` (GET) through `html/template`, so query values are escaped. Names the client by the host of its `client_id`, shows the redirect host, and warns when the redirect is a loopback address.
+Renders the login form used by `AuthorizeHandler` (GET) through `html/template`, so query values are escaped. Names the client by the host of its `client_id` (the static client by its ID), shows the redirect host, and warns when the redirect is a loopback address.
 
 ### TokenHandler
-`POST /oauth/token` (form-urlencoded), public clients only — no client secret is accepted or checked; `client_id` must equal the one stored with the code or token:
+`POST /oauth/token` (form-urlencoded); `client_id` must equal the one stored with the code or token. The static client must send its secret on both grants, via `client_secret_post` or `client_secret_basic` (then `client_id` may come from the Basic header); a missing or wrong secret returns `401 invalid_client`, compared in constant time. CIMD clients stay public, no secret is checked:
 - `authorization_code` — consumes the code atomically, then checks `client_id`, `redirect_uri`, the PKCE `code_verifier` and `resource`; issues an access JWT with `aud` set to the resource, and always a refresh token in a new family (ChatGPT's docs do not say it requests `offline_access`).
 - `refresh_token` — rotates the token. Reuse within the reuse window returns a new pair in the same family; reuse after it deletes the whole family. Any invalid, expired or revoked token, or a mismatched `client_id`, returns `invalid_grant`.
 
@@ -211,6 +226,9 @@ Applied to `/money/import` (replacing the retired `money.BasicAuthMiddleware`), 
 
 - **JWT_SECRET**: HS256 signing secret — required unless `AUTH_DISABLED` is set; shared by both flows
 - **BASE_URL**: public base URL used to build issuer/endpoint URLs in OAuth metadata, the JWT `iss` claim and the MCP resource URL
+- **OAUTH_CLIENT_ID**: static client ID (not a URL) — optional; set together with the two below
+- **OAUTH_CLIENT_SECRET**: static client secret — required when `OAUTH_CLIENT_ID` is set
+- **OAUTH_CLIENT_REDIRECT_URIS**: comma-separated redirect URIs of the static client (Gemini's callback URL) — required when `OAUTH_CLIENT_ID` is set
 - **AUTH_DISABLED**: when set (any value), `main.go` skips mounting OAuth routes, `Middleware()`, and `WebMiddleware` entirely
 - **Allowed CIMD Hosts**: `claude.ai`, `chatgpt.com`
 - **CIMD Fetch Timeout**: 5 seconds
@@ -235,6 +253,7 @@ In `tests/auth_test.go`:
 - `TestAuth_ClientMetadata_*`: host not allowed, no fetch; non-https URL; document `client_id` mismatch; redirect response not followed; oversized document; fetch failure not cached; cached document reused
 - `TestAuth_Authorize_*`: GET shows `client_id` host and redirect host, not `client_name`; GET escapes query values; unlisted redirect URI, no redirect; redirect on another host; loopback redirect on any port; missing challenge; foreign `resource`; wrong password; success redirect carries `iss`
 - `TestAuth_Token_*`: full flow with PKCE returns refresh token without `offline_access`; `aud` equals resource; wrong verifier; code reuse; expired code; code of another client; mismatched redirect URI
+- `TestAuth_StaticClient_*`: well-known adds secret auth methods only when configured; partial env config fails to load; authorize GET shows the static client ID, no fetch; unlisted redirect URI, no redirect; token with `client_secret_post`; token with `client_secret_basic`; missing secret and wrong secret return `invalid_client`; refresh requires the secret; CIMD client still works without a secret
 - `TestAuth_Refresh_*`: rotation; reuse inside window; reuse after window revokes family; another `client_id`; expired token returns `invalid_grant`
 - `TestAuth_Middleware_*`: valid token; wrong `aud`; web session cookie used as bearer rejected
 - `TestAuth_Cleanup`: expired codes and refresh tokens removed
@@ -248,6 +267,7 @@ In `tests/auth_web_session_test.go`:
 
 ## Changelog
 
+- **21-11-26** — one optional static confidential client from env vars (`OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_CLIENT_REDIRECT_URIS`) for clients without CIMD (Gemini); secret checked at the token endpoint via `client_secret_post`/`client_secret_basic`; no DCR (Overview, Architecture Diagrams, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)
 - **21-11-26** — login store moves from the `USERS` env var to the `users` table (bcrypt hashes, `profile-spec.md`); `USERS` retired, users moved by hand with SQL; `auth.User` removed (Overview, Database Schema, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)
 - **03-11-26** — OAuth rework (chosen over Neon Auth): codes and rotating refresh tokens in Postgres instead of memory; clients identified by CIMD on allowed hosts (`claude.ai`, `chatgpt.com`) instead of the hardcoded client, public clients only; required S256 PKCE, `redirect_uri` checks, `iss` in authorization responses; 1-hour access token with `aud` from `resource`; protected resource metadata; no OIDC scopes; escaped login page naming the `client_id` host (Overview, Architecture Diagrams, Database Schema, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)
 - **03-10-26** — migrated to the new spec template: removed Best Practices Applied and the sequence diagrams together with every reference to them; Configuration narrowed (retired variables note dropped); added E2E Tests; added Changelog (Go Code Structure, Configuration, E2E Tests, Changelog)
