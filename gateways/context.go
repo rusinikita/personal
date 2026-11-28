@@ -11,6 +11,7 @@ const (
 	dbContextKey       contextKey = "database"
 	userIDContextKey   contextKey = "user_id"
 	telegramContextKey contextKey = "telegram"
+	fileStorageKey     contextKey = "file_storage"
 )
 
 // WithDB adds a database interface to the context
@@ -57,4 +58,19 @@ func TelegramFromContext(ctx context.Context) Telegram {
 		return nil
 	}
 	return tg
+}
+
+// WithFileStorage adds a file storage gateway to the context
+func WithFileStorage(ctx context.Context, fs FileStorage) context.Context {
+	return context.WithValue(ctx, fileStorageKey, fs)
+}
+
+// FileStorageFromContext extracts the file storage gateway from the context
+// Returns nil if no file storage is found in the context
+func FileStorageFromContext(ctx context.Context) FileStorage {
+	fs, ok := ctx.Value(fileStorageKey).(FileStorage)
+	if !ok {
+		return nil
+	}
+	return fs
 }

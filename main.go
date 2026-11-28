@@ -16,6 +16,7 @@ import (
 
 	"personal/action/auth"
 	"personal/gateways/db"
+	"personal/gateways/filestorage"
 	"personal/gateways/telegram"
 	mcp2 "personal/transport/mcp"
 	"personal/transport/web"
@@ -75,6 +76,25 @@ func main() {
 		log.Fatalf("Failed to create telegram client: %v", err)
 	}
 
+	// Initialize file storage gateway (Neon Object Storage, S3-compatible)
+	fileStorageEnv := map[string]string{}
+	for _, name := range []string{"AWS_ENDPOINT_URL_S3", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION", "S3_BUCKET"} {
+		fileStorageEnv[name] = os.Getenv(name)
+		if fileStorageEnv[name] == "" {
+			log.Fatalf("%s environment variable not set", name)
+		}
+	}
+	fileStorage, err := filestorage.NewClient(
+		fileStorageEnv["AWS_ENDPOINT_URL_S3"],
+		fileStorageEnv["AWS_ACCESS_KEY_ID"],
+		fileStorageEnv["AWS_SECRET_ACCESS_KEY"],
+		fileStorageEnv["AWS_REGION"],
+		fileStorageEnv["S3_BUCKET"],
+	)
+	if err != nil {
+		log.Fatalf("Failed to create file storage client: %v", err)
+	}
+
 	server := mcp2.Server(repo, telegramClient)
 
 	// Create the streamable HTTP handler.
@@ -126,7 +146,7 @@ func main() {
 
 	// All /web/* dashboards, web session login, and /money/import — see
 	// transport/web.
-	web.Register(router, repo, authDisabled)
+	web.Register(router, repo, fileStorage, authDisabled)
 
 	port := os.Getenv("PORT")
 	if port == "" {

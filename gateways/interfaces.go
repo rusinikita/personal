@@ -216,6 +216,13 @@ type DBMaintainer interface {
 	TruncateUserData(ctx context.Context, userID int64) error
 }
 
+// FileStorage stores files in an S3-compatible bucket, scoped by the user_id from ctx.
+type FileStorage interface {
+	PutFile(ctx context.Context, file domain.File) error                               // creates or overwrites
+	OpenFile(ctx context.Context, key string) (*domain.FileObject, error)              // nil when not found; caller closes Body
+	PresignGetFile(ctx context.Context, key string, ttl time.Duration) (string, error) // public read URL valid for ttl
+}
+
 // Telegram wraps the Telegram Bot API for outbound notifications.
 type Telegram interface {
 	// SendMessage sends text to the configured chat. parseMode is "" (plain text),

@@ -4,20 +4,6 @@ List of ideas for future work. Each idea must be turned into a feature document 
 
 Each item is headed by the date it was added (DD-MM-YY), not a sequence number — that way removing a done item never forces renumbering the rest. When one item depends on another, reference it by date + title. Items are listed in rough priority order (top = next), not by date.
 
-## 28-11-26 — Files: S3 file storage on Neon Object Storage (enabler)
-
-A repository around `minio-go` for a private bucket in the existing Neon project, so the features that need files (pronunciation audio, document images and PDFs) have somewhere to put bytes. Nothing else: no table, no tools, no web pages — those come with the features that use it.
-
-- **Repository** in `gateways/`: write a file (key, content type, bytes), read a file by key, create a public read link (presigned GET URL with an expiry). Path-style addressing (`BucketLookupPath`), as Neon requires
-- **Configuration**: `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and a bucket name env var
-- **Integration test**: write a file, read it back with the same bytes, create a read link and fetch the same bytes over plain HTTP
-
-Neon Object Storage facts (checked 28-11-26): S3-compatible, path-style only, SigV4, presigned GET/PUT, max 5 GiB per single PUT; credentials from `neon credentials create --scope storage:read --scope storage:write`. Price: 5 GB per project on Free, $0.023/GB-month on paid plans, no per-request charge, egress shared with Postgres. Docs: https://neon.com/docs/storage/overview, pricing: https://neon.com/pricing
-
-Open question: whether the integration test runs against a local MinIO container or a test bucket in Neon.
-
-**Why:** both pronunciation audio and document images/PDFs need file storage; Postgres blobs cost $0.35/GB-month versus $0.023 for object storage, and one shared repository keeps the two features from building storage twice.
-
 ## 02-11-26 — Learning: pronunciation audio for words
 
 A play button next to a word on the flashcard / review page, the vocabulary list and the word page, so the user hears how the term is pronounced (mainly Greek; terms of a plan without a language, like Kubernetes, have no audio).
@@ -25,9 +11,11 @@ A play button next to a word on the flashcard / review page, the vocabulary list
 Two ways to do it, to choose in the feature document:
 
 - **Text-to-speech in the browser** (Web Speech API, `speechSynthesis` with `lang="el-GR"`): free, nothing stored, works for any word right away. But it needs client-side JS, an exception to the "no client-side JS" rule for these pages, and the voice depends on the device: macOS/iOS have a Greek voice, other systems may have none or a poor one, so the same word can sound different on phone and laptop.
-- **Audio files prepared on the server** with a TTS API (e.g. Google Cloud TTS, Azure, OpenAI): one stable, good voice everywhere, played with a plain `<audio controls>` element, no JS. Costs a paid API, an API key env var, and storage: generate when a word is added or edited (term changed → regenerate), or on the first request and cache it; store in the database or in file storage.
+- **Audio files prepared on the server** with a TTS API (e.g. Google Cloud TTS, Azure, OpenAI): one stable, good voice everywhere, played with a plain `<audio controls>` element, no JS. Costs a paid API, an API key env var, and storage: generate when a word is added or edited (term changed → regenerate), or on the first request and cache it; stored in the shared file storage under a key derived from the word (e.g. `learning/audio/{vocabulary_id}.mp3`, overwritten on regenerate), no metadata table.
 
 Open questions: which language a plan's terms are in (a `language` field on the plan, which also tells whether audio applies at all); whether to also voice gap sentences and example phrases; what happens when the TTS API is down (the word saves without audio and gets it later).
+
+**Decided (28-11-26):** web pages show a file through the app handler `GET /web/files/*key` from `docs/functions/files-spec.md`, which streams the bytes (Range requests and audio seeking work, stable URL); a presigned link only where there is no web session (a link in chat or Telegram). Each feature keeps its own file metadata; there is no generic `files` table.
 
 **Why:** words are learned from text only, so the user doesn't know how a word sounds and memorizes a wrong pronunciation, especially the stress, which Greek marks but which is easy to ignore when reading.
 
@@ -36,7 +24,7 @@ Open questions: which language a plan's terms are in (a `language` field on the 
 - Replay a word in the vocabulary list before speaking practice
 - A future "listen and type the word" review mode
 
-**Depends on:** `docs/functions/learning-spec.md` (implemented); 28-11-26 — Files: S3 file storage on Neon Object Storage (if audio files are prepared on the server); related to the word review modes in `docs/functions/learning-spec.md` (a listening mode)
+**Depends on:** `docs/functions/learning-spec.md` (implemented); `docs/functions/files-spec.md` (implemented; if audio files are prepared on the server); related to the word review modes in `docs/functions/learning-spec.md` (a listening mode)
 
 ## 25-09-26 — Mechanics/rituals docs for food, workout, finance
 
@@ -66,11 +54,15 @@ New subdomain for a personal contacts CRM — a place to keep what is known abou
 
 Documents hold text chunks only. Add file storage for images (PNG/JPEG) and PDFs, attached to a document (and optionally to one chunk), so a document can carry the pictures and source pages its text refers to:
 
-- **Storage**: files stored per user (`user_id` scoped like everything else), with name, content type, size and the document / chunk they belong to; the bytes live in the shared S3 file storage (see 28-11-26 — Files). Size and type limits checked before writing
+- **Storage**: files stored per user (`user_id` scoped like everything else), with name, content type, size and the document / chunk they belong to; the bytes live in the shared S3 file storage (`docs/functions/files-spec.md`). Size and type limits checked before writing
 - **MCP tools**: upload a file to a document (base64 or a URL to fetch), list a document's files, read one (an image an agent can look at, a PDF page or page range), delete one. A chunk can reference an attached file by id in its markdown, so `get_doc` shows which pictures go with which task
 - **Web UI on the docs pages**: show attached images inline next to the chunk that references them, a list of the document's files with download links, and an upload form (POST form, write-then-redirect, no client-side JS)
 
+Metadata lives in a docs-owned table (e.g. `doc_files`: id, user_id, doc_id, chunk_id, name, content type, size, key), not in a generic `files` table.
+
 Open questions: whether a PDF is stored whole or split into pages; whether to render PDF pages to images on upload (so the agent and the web page can show one page); thumbnails; per-user storage quota; what happens to files when a document or chunk is deleted.
+
+**Decided (28-11-26):** web pages show a file through the app handler `GET /web/files/*key` from `docs/functions/files-spec.md`, which streams the bytes (Range requests and audio seeking work, stable URL); a presigned link only where there is no web session (a link in chat or Telegram). Each feature keeps its own file metadata; there is no generic `files` table.
 
 **Why:** the Greek A1 exercise banks lost their pictures in the transfer from PDF — 56 of 755 tasks of «Ελληνικά για σας» are marked `[картинка]` (clocks, maps, the metro scheme, photos to label, crossword grids), and many can't be done without the picture. With files attached to the document, the agent could show the picture (or the original PDF page) with the task, and the source PDFs would live next to the banks instead of only on the laptop.
 
@@ -79,7 +71,7 @@ Open questions: whether a PDF is stored whole or split into pages; whether to re
 - The agent opens the original PDF page of a task to check the layout or a missed reference
 - Attaching a photo or scan to any other document (plans, notes)
 
-**Depends on:** `docs/functions/docs-spec.md` (implemented); 28-11-26 — Files: S3 file storage on Neon Object Storage
+**Depends on:** `docs/functions/docs-spec.md` (implemented); `docs/functions/files-spec.md` (implemented)
 
 ## 13-10-26 — Rework life_parts into Values
 

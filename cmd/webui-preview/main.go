@@ -64,7 +64,7 @@ func main() {
 	gin.SetMode(gin.DebugMode)
 	router := gin.Default()
 
-	web.Register(router, repo, false)
+	web.Register(router, repo, nil, false)
 
 	log.Printf("webui preview running at http://localhost:%s/web/design-system", port)
 	if err := router.Run(":" + port); err != nil {

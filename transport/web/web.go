@@ -13,6 +13,7 @@ import (
 	"personal/action/achievements"
 	"personal/action/auth"
 	"personal/action/docs"
+	"personal/action/files"
 	"personal/action/ideas"
 	"personal/action/learning"
 	"personal/action/money"
@@ -28,7 +29,7 @@ import (
 // webAuth is a no-op, otherwise it's the cookie-session middleware from
 // action/auth. Callers are responsible for calling auth.InitializeAuth()
 // themselves beforehand when authDisabled is false.
-func Register(router gin.IRouter, db gateways.DB, authDisabled bool) {
+func Register(router gin.IRouter, db gateways.DB, fileStorage gateways.FileStorage, authDisabled bool) {
 	webAuth := func(c *gin.Context) { c.Next() }
 	if !authDisabled {
 		webAuth = auth.WebMiddleware()
@@ -141,12 +142,24 @@ func Register(router gin.IRouter, db gateways.DB, authDisabled bool) {
 	moneyImport := router.Group("/money", webAuth, dbMiddleware(db))
 	moneyImport.GET("/import", money.ImportGETHandler)
 	moneyImport.POST("/import", money.ImportPOSTHandler)
+
+	// Stored files for <img> and <audio> tags, scoped to the session user.
+	router.GET("/web/files/*key", webAuth, fileStorageMiddleware(fileStorage), files.FileWebHandler)
 }
 
 func dbMiddleware(db gateways.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := gateways.WithDB(c.Request.Context(), db)
 		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	}
+}
+
+func fileStorageMiddleware(fs gateways.FileStorage) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if fs != nil {
+			c.Request = c.Request.WithContext(gateways.WithFileStorage(c.Request.Context(), fs))
+		}
 		c.Next()
 	}
 }
