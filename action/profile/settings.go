@@ -17,8 +17,9 @@ import (
 type SettingKind string
 
 const (
-	SettingInt SettingKind = "int" // integer in [Min, Max]
-	SettingDoc SettingKind = "doc" // id of the user's own document, 0 = none
+	SettingInt        SettingKind = "int"        // integer in [Min, Max]
+	SettingDoc        SettingKind = "doc"        // id of the user's own document, 0 = none
+	SettingActivities SettingKind = "activities" // list of ids of the user's own active activities, default empty
 )
 
 // Setting is one known settings key with its kind, default and range.
@@ -37,15 +38,30 @@ var Settings = []Setting{
 	{Key: "max_active_activities", Kind: SettingInt, Description: "Max active activities in total", Default: 6, Min: 1, Max: 50},
 	{Key: "max_active_activities_per_progress_type", Kind: SettingInt, Description: "Max active activities per progress_type", Default: 3, Min: 1, Max: 50},
 	{Key: "max_achievements", Kind: SettingInt, Description: "Max achievements", Default: 6, Min: 1, Max: 50},
+	{Key: "limit_exempt_activity_ids", Kind: SettingActivities, Description: "Active activities outside the WIP limits"},
+}
+
+// settingEdit is one requested change: Int for int and doc settings, IDs for
+// activities settings.
+type settingEdit struct {
+	Int int64
+	IDs []int64
+}
+
+// SettingActivity is one activity in an activities setting, shown with its name.
+type SettingActivity struct {
+	ID   int64  `json:"id" jsonschema:"Activity ID"`
+	Name string `json:"name" jsonschema:"Activity name"`
 }
 
 // SettingValue is a setting as shown to the user: effective value and default.
 type SettingValue struct {
-	Key         string `json:"key" jsonschema:"Setting key"`
-	Description string `json:"description" jsonschema:"What the setting controls"`
-	Value       int64  `json:"value" jsonschema:"Effective value"`
-	Default     int64  `json:"default" jsonschema:"Default value"`
-	DocTitle    string `json:"doc_title,omitempty" jsonschema:"For a document setting: title of the referenced document"`
+	Key         string            `json:"key" jsonschema:"Setting key"`
+	Description string            `json:"description" jsonschema:"What the setting controls"`
+	Value       int64             `json:"value" jsonschema:"Effective value"`
+	Default     int64             `json:"default" jsonschema:"Default value"`
+	DocTitle    string            `json:"doc_title,omitempty" jsonschema:"For a document setting: title of the referenced document"`
+	Activities  []SettingActivity `json:"activities,omitempty" jsonschema:"For an activities setting: the listed activities (value and default unused)"`
 }
 
 // ProfileResult is the profile as returned by get_profile and edit_profile.
@@ -88,13 +104,16 @@ func loadUser(ctx context.Context, db gateways.DB, userID int64) (*domain.User, 
 func buildProfile(ctx context.Context, db gateways.DB, user *domain.User) (*ProfileResult, error) {
 	result := &ProfileResult{Name: user.Name, Settings: make([]SettingValue, 0, len(Settings))}
 	for _, s := range Settings {
-		value := s.Default
-		if raw, ok := user.Settings[s.Key]; ok {
-			if err := json.Unmarshal(raw, &value); err != nil {
-				value = s.Default
+		if s.Kind == SettingActivities {
+			activities, err := storedActivities(ctx, db, user, s.Key)
+			if err != nil {
+				return nil, err
 			}
+			result.Settings = append(result.Settings, SettingValue{Key: s.Key, Description: s.Description, Activities: activities})
+			continue
 		}
 
+		value := storedInt(user, s)
 		sv := SettingValue{Key: s.Key, Description: s.Description, Value: value, Default: s.Default}
 		if s.Kind == SettingDoc && value != 0 {
 			doc, err := db.GetDoc(ctx, value, user.ID)
@@ -112,6 +131,46 @@ func buildProfile(ctx context.Context, db gateways.DB, user *domain.User) (*Prof
 	return result, nil
 }
 
+// storedInt is the effective value of an int or doc setting: the stored one,
+// or the default when absent or unreadable.
+func storedInt(user *domain.User, s Setting) int64 {
+	value := s.Default
+	if raw, ok := user.Settings[s.Key]; ok {
+		if err := json.Unmarshal(raw, &value); err != nil {
+			value = s.Default
+		}
+	}
+	return value
+}
+
+// storedIDs is the stored id list of an activities setting, empty when absent
+// or unreadable.
+func storedIDs(user *domain.User, key string) []int64 {
+	var ids []int64
+	if raw, ok := user.Settings[key]; ok {
+		if err := json.Unmarshal(raw, &ids); err != nil {
+			return nil
+		}
+	}
+	return ids
+}
+
+// storedActivities resolves an activities setting to the user's activities it
+// lists; an id that is no longer the user's activity is left out.
+func storedActivities(ctx context.Context, db gateways.DB, user *domain.User, key string) ([]SettingActivity, error) {
+	activities := []SettingActivity{}
+	for _, id := range storedIDs(user, key) {
+		activity, err := db.GetActivity(ctx, id, user.ID)
+		if err != nil {
+			return nil, fmt.Errorf("database error: %w", err)
+		}
+		if activity != nil {
+			activities = append(activities, SettingActivity{ID: activity.ID, Name: activity.Name})
+		}
+	}
+	return activities, nil
+}
+
 // getProfile is shared by get_profile and GET /web/profile.
 func getProfile(ctx context.Context, db gateways.DB, userID int64) (*ProfileResult, error) {
 	user, err := loadUser(ctx, db, userID)
@@ -124,7 +183,7 @@ func getProfile(ctx context.Context, db gateways.DB, userID int64) (*ProfileResu
 // editProfile is shared by edit_profile and POST /web/profile: validates
 // every given key first, then writes them all at once. A value equal to the
 // default removes the key from storage.
-func editProfile(ctx context.Context, db gateways.DB, userID int64, settings map[string]int64) (*ProfileResult, error) {
+func editProfile(ctx context.Context, db gateways.DB, userID int64, settings map[string]settingEdit) (*ProfileResult, error) {
 	if len(settings) == 0 {
 		return nil, fmt.Errorf("settings is required: give at least one key (known keys: %s)", knownKeys())
 	}
@@ -151,8 +210,15 @@ func editProfile(ctx context.Context, db gateways.DB, userID int64, settings map
 
 	for _, key := range keys {
 		s, _ := findSetting(key)
-		value := settings[key]
-		if value == s.Default {
+		var value any = settings[key].Int
+		if s.Kind == SettingActivities {
+			ids := uniqueIDs(settings[key].IDs)
+			if len(ids) == 0 {
+				delete(user.Settings, key)
+				continue
+			}
+			value = ids
+		} else if settings[key].Int == s.Default {
 			delete(user.Settings, key)
 			continue
 		}
@@ -170,13 +236,27 @@ func editProfile(ctx context.Context, db gateways.DB, userID int64, settings map
 	return getProfile(ctx, db, userID)
 }
 
-func validateSetting(ctx context.Context, db gateways.DB, userID int64, key string, value int64) error {
+func validateSetting(ctx context.Context, db gateways.DB, userID int64, key string, edit settingEdit) error {
 	s, ok := findSetting(key)
 	if !ok {
 		return fmt.Errorf("unknown setting %q (known keys: %s)", key, knownKeys())
 	}
 
+	value := edit.Int
 	switch s.Kind {
+	case SettingActivities:
+		for _, id := range edit.IDs {
+			activity, err := db.GetActivity(ctx, id, userID)
+			if err != nil {
+				return fmt.Errorf("database error: %w", err)
+			}
+			if activity == nil {
+				return fmt.Errorf("%s: activity %d not found", key, id)
+			}
+			if activity.Status != domain.ActivityStatusActive {
+				return fmt.Errorf("%s: activity %d «%s» is not active", key, id, activity.Name)
+			}
+		}
 	case SettingInt:
 		if value < s.Min || value > s.Max {
 			return fmt.Errorf("%s must be between %d and %d", key, s.Min, s.Max)
@@ -197,4 +277,42 @@ func validateSetting(ctx context.Context, db gateways.DB, userID int64, key stri
 		}
 	}
 	return nil
+}
+
+func uniqueIDs(ids []int64) []int64 {
+	seen := map[int64]bool{}
+	unique := []int64{}
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	return unique
+}
+
+// editsFromJSON turns edit_profile's key → JSON value map into setting edits:
+// a number for int and doc settings, an array of ids for activities settings.
+func editsFromJSON(settings map[string]any) (map[string]settingEdit, error) {
+	edits := make(map[string]settingEdit, len(settings))
+	for key, value := range settings {
+		s, ok := findSetting(key)
+		if !ok {
+			return nil, fmt.Errorf("unknown setting %q (known keys: %s)", key, knownKeys())
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+		var edit settingEdit
+		if s.Kind == SettingActivities {
+			if err := json.Unmarshal(raw, &edit.IDs); err != nil {
+				return nil, fmt.Errorf("%s must be an array of activity ids", key)
+			}
+		} else if err := json.Unmarshal(raw, &edit.Int); err != nil {
+			return nil, fmt.Errorf("%s must be an integer", key)
+		}
+		edits[key] = edit
+	}
+	return edits, nil
 }

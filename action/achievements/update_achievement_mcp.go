@@ -17,7 +17,8 @@ var UpdateAchievementMCPDefinition = mcp.Tool{
 	Description: "Edit mutable fields of an existing achievement by ID — name, target_value, ends_at (or clear_ends_at " +
 		"to remove the deadline), and, when they apply to the achievement's own achievement_type, category (money_spend only) " +
 		"and unit. current_value is only editable this way for manual achievements — for the other eight, use refresh_achievements " +
-		"to bring it up to date instead.",
+		"to bring it up to date instead. Reopening an expired achievement (a later ends_at or clear_ends_at) fails when " +
+		"the achievement limit (max_achievements, see get_profile) is full.",
 	Annotations: &mcp.ToolAnnotations{
 		DestructiveHint: util.Ptr(true),
 		Title:           "Update achievement",
@@ -81,6 +82,18 @@ func UpdateAchievement(ctx context.Context, _ *mcp.CallToolRequest, input Update
 	}
 	if input.CurrentValue != nil && achievement.AchievementType != domain.AchievementTypeManual {
 		return nil, UpdateAchievementOutput{Error: "current_value can only be corrected on manual achievements"}, nil
+	}
+
+	after := *achievement
+	if input.EndsAt != nil {
+		after.EndsAt = input.EndsAt
+	} else if input.ClearEndsAt {
+		after.EndsAt = nil
+	}
+	if msg, err := checkAchievementLimit(ctx, db, userID, achievement, after); err != nil {
+		return nil, UpdateAchievementOutput{}, err
+	} else if msg != "" {
+		return nil, UpdateAchievementOutput{Error: msg}, nil
 	}
 
 	update := domain.AchievementUpdate{

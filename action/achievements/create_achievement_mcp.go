@@ -20,7 +20,9 @@ var CreateAchievementMCPDefinition = mcp.Tool{
 		"is reps in one set at weight_kg or more (e.g. bench 80kg x 8 = target_value 8, weight_kg 80). " +
 		"step_execution_count: counts executions of a repeatable, active step (step_id) since starts_at. " +
 		"For the eight non-manual types, also computes and stores an initial current_value " +
-		"snapshot so the achievement isn't stuck at zero until the first refresh.",
+		"snapshot so the achievement isn't stuck at zero until the first refresh. " +
+		"Fails when the achievement limit (max_achievements, see get_profile) is full — every achievement whose ends_at " +
+		"is unset or not yet passed counts, met or not; the error lists them, close one first by setting its ends_at.",
 	Annotations: &mcp.ToolAnnotations{
 		DestructiveHint: util.Ptr(false),
 		Title:           "Create achievement",
@@ -161,6 +163,12 @@ func CreateAchievement(ctx context.Context, _ *mcp.CallToolRequest, input Create
 		Unit:            input.Unit,
 		StartsAt:        startsAt,
 		EndsAt:          input.EndsAt,
+	}
+
+	if msg, err := checkAchievementLimit(ctx, db, userID, nil, g); err != nil {
+		return nil, CreateAchievementOutput{}, err
+	} else if msg != "" {
+		return nil, CreateAchievementOutput{Error: msg}, nil
 	}
 
 	if achievementType == domain.AchievementTypeMoneySaving {

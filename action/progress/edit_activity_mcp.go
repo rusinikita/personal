@@ -37,6 +37,8 @@ Optional inputs (at least one required):
 - started_at: New start date/time (ISO8601, omit to keep current)
 - ended_at: New end date/time (ISO8601, pass empty string "" to reopen the activity, omit to keep current)
 
+Fails and changes nothing when making the activity active, or moving an active one to another progress_type, would break the WIP limit (see get_profile); the error lists the activities filling it.
+
 Example:
 User: "Update the description of my driver's license activity - the exam is done"
 You: [Call edit_activity(activity_id=42, description="Exam passed, license received")]
@@ -134,6 +136,8 @@ func EditActivity(ctx context.Context, _ *mcp.CallToolRequest, input EditActivit
 		return nil, EditActivityOutput{}, fmt.Errorf("activity not found")
 	}
 
+	before := *activity
+
 	if input.Name != nil {
 		activity.Name = *input.Name
 	}
@@ -160,6 +164,10 @@ func EditActivity(ctx context.Context, _ *mcp.CallToolRequest, input EditActivit
 	}
 	if input.EndedAt != nil {
 		activity.EndedAt = endedAt
+	}
+
+	if err := checkActivityLimits(ctx, db, userID, &before, *activity); err != nil {
+		return nil, EditActivityOutput{}, err
 	}
 
 	if err := db.UpdateActivity(ctx, activity); err != nil {

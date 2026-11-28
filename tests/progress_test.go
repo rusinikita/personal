@@ -1,13 +1,17 @@
 package tests
 
 import (
+	"context"
+	"fmt"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"personal/action/profile"
 	"personal/action/progress"
 	"personal/domain"
+	"personal/gateways"
 )
 
 func (s *IntegrationTestSuite) TestGetActivityList_Empty() {
@@ -1389,4 +1393,158 @@ func (s *IntegrationTestSuite) TestGetActivityList_SortedByDaysUntilCheckIn() {
 
 	assert.Equal(s.T(), "Due Later", output.Activities[4].Name)
 	assert.Equal(s.T(), 14, output.Activities[4].FrequencyDays)
+}
+
+// --- WIP limit (create_activity / edit_activity) -----------------------------
+
+// seedActivity writes an activity straight to the repository, bypassing the
+// WIP-limit check, so tests can fill or overfill a limit.
+func (s *IntegrationTestSuite) seedActivity(ctx context.Context, name string, progressType domain.ProgressType, status domain.ActivityStatus, startedAt time.Time) int64 {
+	id, err := s.Repo().CreateActivity(ctx, &domain.Activity{
+		UserID:        gateways.UserIDFromContext(ctx),
+		Name:          name,
+		ProgressType:  progressType,
+		Status:        status,
+		FrequencyDays: 7,
+		StartedAt:     startedAt,
+	})
+	s.Require().NoError(err)
+	return id
+}
+
+func (s *IntegrationTestSuite) setProfileSettings(ctx context.Context, settings map[string]any) {
+	_, _, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: settings})
+	s.Require().NoError(err)
+}
+
+func (s *IntegrationTestSuite) TestCreateActivity_Limits() {
+	ctx := s.Context()
+	s.createProfileUser(ctx)
+	past := time.Now().AddDate(0, 0, -1)
+	create := func(name, progressType string) (progress.CreateActivityOutput, error) {
+		_, out, err := progress.CreateActivity(ctx, nil, progress.CreateActivityInput{
+			Name: name, ProgressType: progressType, FrequencyDays: 7, StartedAt: past.UTC().Format(time.RFC3339),
+		})
+		return out, err
+	}
+	countActive := func() int {
+		active, err := profile.ActiveActivities(ctx, s.Repo(), gateways.UserIDFromContext(ctx))
+		s.Require().NoError(err)
+		return len(active)
+	}
+
+	// Not counted: inactive statuses and another user's activities.
+	s.seedActivity(ctx, "Paused one", domain.ProgressTypeHabitProgress, domain.ActivityStatusPaused, past)
+	s.seedActivity(ctx, "Finished one", domain.ProgressTypeHabitProgress, domain.ActivityStatusFinished, past)
+	s.seedActivity(ctx, "Dropped one", domain.ProgressTypeHabitProgress, domain.ActivityStatusDropped, past)
+	other := s.otherUserContext(ctx)
+	for i := 0; i < 6; i++ {
+		s.seedActivity(other, fmt.Sprintf("Foreign %d", i), domain.ProgressTypeHabitProgress, domain.ActivityStatusActive, past)
+	}
+
+	s.Run("per-type limit reached, rejected", func() {
+		s.seedActivity(ctx, "Habit A", domain.ProgressTypeHabitProgress, domain.ActivityStatusActive, past)
+		s.seedActivity(ctx, "Habit B", domain.ProgressTypeHabitProgress, domain.ActivityStatusActive, past)
+		_, err := create("Habit C", "habit_progress")
+		s.Require().NoError(err, "paused, finished, dropped and foreign activities don't count")
+
+		_, err = create("Habit D", "habit_progress")
+		s.Require().Error(err)
+		s.Contains(err.Error(), "active habit_progress limit reached (3 of 3)")
+		s.Contains(err.Error(), "«Habit A»")
+		s.Equal(3, countActive())
+	})
+
+	s.Run("future-dated active activity counts", func() {
+		s.seedActivity(ctx, "Future project", domain.ProgressTypeProjectProgress, domain.ActivityStatusActive, time.Now().AddDate(0, 1, 0))
+		s.seedActivity(ctx, "Project B", domain.ProgressTypeProjectProgress, domain.ActivityStatusActive, past)
+		s.seedActivity(ctx, "Mood", domain.ProgressTypeMood, domain.ActivityStatusActive, past)
+		s.Equal(6, countActive())
+	})
+
+	s.Run("total limit reached, rejected with the counted activities listed", func() {
+		_, err := create("Promise", "promise_state")
+		s.Require().Error(err)
+		s.Contains(err.Error(), "active activity limit reached (6 of 6)")
+		s.Contains(err.Error(), "«Future project»")
+		s.NotContains(err.Error(), "«Paused one»")
+		s.Equal(6, countActive())
+	})
+
+	s.Run("exempt activity doesn't count", func() {
+		active, err := profile.ActiveActivities(ctx, s.Repo(), gateways.UserIDFromContext(ctx))
+		s.Require().NoError(err)
+		var moodID int64
+		for _, a := range active {
+			if a.Name == "Mood" {
+				moodID = a.ID
+			}
+		}
+		s.setProfileSettings(ctx, map[string]any{"limit_exempt_activity_ids": []int64{moodID}})
+
+		_, err = create("Promise", "promise_state")
+		s.Require().NoError(err)
+	})
+
+	s.Run("limit changed in settings applies", func() {
+		_, err := create("Another promise", "promise_state")
+		s.Require().Error(err)
+
+		s.setProfileSettings(ctx, map[string]any{"max_active_activities": 7})
+		_, err = create("Another promise", "promise_state")
+		s.Require().NoError(err)
+	})
+}
+
+func (s *IntegrationTestSuite) TestEditActivity_Limits() {
+	ctx := s.Context()
+	s.createProfileUser(ctx)
+	past := time.Now().AddDate(0, 0, -1)
+	s.setProfileSettings(ctx, map[string]any{"max_active_activities": 3, "max_active_activities_per_progress_type": 2})
+
+	habitA := s.seedActivity(ctx, "Habit A", domain.ProgressTypeHabitProgress, domain.ActivityStatusActive, past)
+	s.seedActivity(ctx, "Habit B", domain.ProgressTypeHabitProgress, domain.ActivityStatusActive, past)
+	project := s.seedActivity(ctx, "Project", domain.ProgressTypeProjectProgress, domain.ActivityStatusActive, past)
+	paused := s.seedActivity(ctx, "Paused project", domain.ProgressTypeProjectProgress, domain.ActivityStatusPaused, past)
+
+	edit := func(input progress.EditActivityInput) error {
+		_, _, err := progress.EditActivity(ctx, nil, input)
+		return err
+	}
+	status := func(id int64) domain.ActivityStatus {
+		a, err := s.Repo().GetActivity(ctx, id, gateways.UserIDFromContext(ctx))
+		s.Require().NoError(err)
+		return a.Status
+	}
+
+	s.Run("resuming a paused activity at total limit, rejected and unchanged", func() {
+		err := edit(progress.EditActivityInput{ActivityID: paused, Status: strPtr("active")})
+		s.Require().Error(err)
+		s.Contains(err.Error(), "active activity limit reached (3 of 3)")
+		s.Equal(domain.ActivityStatusPaused, status(paused))
+	})
+
+	s.Run("changing progress type into a full type, rejected", func() {
+		err := edit(progress.EditActivityInput{ActivityID: project, ProgressType: strPtr("habit_progress")})
+		s.Require().Error(err)
+		s.Contains(err.Error(), "active habit_progress limit reached (2 of 2)")
+	})
+
+	s.Run("pausing while at limit succeeds, then resuming within limit succeeds", func() {
+		s.Require().NoError(edit(progress.EditActivityInput{ActivityID: project, Status: strPtr("paused")}))
+		s.Require().NoError(edit(progress.EditActivityInput{ActivityID: paused, Status: strPtr("active")}))
+		s.Equal(domain.ActivityStatusActive, status(paused))
+	})
+
+	s.Run("renaming while over a lowered limit succeeds", func() {
+		s.setProfileSettings(ctx, map[string]any{"max_active_activities": 1})
+		s.Require().NoError(edit(progress.EditActivityInput{ActivityID: habitA, Name: strPtr("Habit A renamed")}))
+	})
+
+	s.Run("exempt activity resumes when full", func() {
+		s.setProfileSettings(ctx, map[string]any{"limit_exempt_activity_ids": []int64{habitA}})
+		s.Require().NoError(edit(progress.EditActivityInput{ActivityID: habitA, Status: strPtr("paused")}))
+		s.Require().NoError(edit(progress.EditActivityInput{ActivityID: habitA, Status: strPtr("active")}))
+		s.Equal(domain.ActivityStatusActive, status(habitA))
+	})
 }

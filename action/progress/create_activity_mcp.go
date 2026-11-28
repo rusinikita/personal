@@ -32,6 +32,8 @@ Optional inputs:
 - life_part_ids: Array of life area IDs this belongs to
 - started_at: When tracking started (ISO8601, defaults to now)
 
+Fails when the WIP limit (max active activities in total and per progress_type, see get_profile) is full; the error lists the activities filling it — pause, finish or drop one first.
+
 Example:
 User: "I want to track my user outreach project"
 You: [Call create_activity(name="User Outreach", progress_type="project_progress", frequency_days=1)]`,
@@ -113,6 +115,11 @@ func CreateActivity(ctx context.Context, _ *mcp.CallToolRequest, input CreateAct
 		FrequencyDays: input.FrequencyDays,
 		LifePartIDs:   lifePartIDs,
 		StartedAt:     startedAt,
+		Status:        domain.ActivityStatusActive,
+	}
+
+	if err := checkActivityLimits(ctx, db, userID, nil, *activity); err != nil {
+		return nil, CreateActivityOutput{}, err
 	}
 
 	id, err := db.CreateActivity(ctx, activity)

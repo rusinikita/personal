@@ -4,6 +4,20 @@ List of ideas for future work. Each idea must be turned into a feature document 
 
 Each item is headed by the date it was added (DD-MM-YY), not a sequence number — that way removing a done item never forces renumbering the rest. When one item depends on another, reference it by date + title. Items are listed in rough priority order (top = next), not by date.
 
+## 28-11-26 — Files: S3 file storage on Neon Object Storage (enabler)
+
+A repository around `minio-go` for a private bucket in the existing Neon project, so the features that need files (pronunciation audio, document images and PDFs) have somewhere to put bytes. Nothing else: no table, no tools, no web pages — those come with the features that use it.
+
+- **Repository** in `gateways/`: write a file (key, content type, bytes), read a file by key, create a public read link (presigned GET URL with an expiry). Path-style addressing (`BucketLookupPath`), as Neon requires
+- **Configuration**: `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and a bucket name env var
+- **Integration test**: write a file, read it back with the same bytes, create a read link and fetch the same bytes over plain HTTP
+
+Neon Object Storage facts (checked 28-11-26): S3-compatible, path-style only, SigV4, presigned GET/PUT, max 5 GiB per single PUT; credentials from `neon credentials create --scope storage:read --scope storage:write`. Price: 5 GB per project on Free, $0.023/GB-month on paid plans, no per-request charge, egress shared with Postgres. Docs: https://neon.com/docs/storage/overview, pricing: https://neon.com/pricing
+
+Open question: whether the integration test runs against a local MinIO container or a test bucket in Neon.
+
+**Why:** both pronunciation audio and document images/PDFs need file storage; Postgres blobs cost $0.35/GB-month versus $0.023 for object storage, and one shared repository keeps the two features from building storage twice.
+
 ## 02-11-26 — Learning: pronunciation audio for words
 
 A play button next to a word on the flashcard / review page, the vocabulary list and the word page, so the user hears how the term is pronounced (mainly Greek; terms of a plan without a language, like Kubernetes, have no audio).
@@ -22,13 +36,7 @@ Open questions: which language a plan's terms are in (a `language` field on the 
 - Replay a word in the vocabulary list before speaking practice
 - A future "listen and type the word" review mode
 
-**Depends on:** `docs/functions/learning-spec.md` (implemented); related to the word review modes in `docs/functions/learning-spec.md` (a listening mode)
-
-## 23-09-26 — Enforce activity/achievement limits in create_activity / create_achievement
-
-Check the WIP limit (max 6 active activities total, max 3 per `progress_type`) in `create_activity`, and the max-6 cap in `create_achievement`, instead of leaving both counts to be tallied by hand at each weekly review. The limit values come from the user's settings (`max_active_activities`, `max_active_activities_per_progress_type`, `max_achievements`, see `docs/functions/profile-spec.md`).
-
-**Why:** the document «Ритуалы и процесс» (§2.6, §2.10) treats these limits as load-bearing rules ("новое — только ценой вытеснения"), currently enforced only by the agent counting rows during review — a tool-level check makes the limit hold even outside a review session, instead of depending on the agent remembering to check.
+**Depends on:** `docs/functions/learning-spec.md` (implemented); 28-11-26 — Files: S3 file storage on Neon Object Storage (if audio files are prepared on the server); related to the word review modes in `docs/functions/learning-spec.md` (a listening mode)
 
 ## 25-09-26 — Mechanics/rituals docs for food, workout, finance
 
@@ -58,7 +66,7 @@ New subdomain for a personal contacts CRM — a place to keep what is known abou
 
 Documents hold text chunks only. Add file storage for images (PNG/JPEG) and PDFs, attached to a document (and optionally to one chunk), so a document can carry the pictures and source pages its text refers to:
 
-- **Storage**: files stored per user (`user_id` scoped like everything else), with name, content type, size and the document / chunk they belong to; where the bytes live (database blob, local volume, S3-compatible bucket) is decided in the feature document. Size and type limits checked before writing
+- **Storage**: files stored per user (`user_id` scoped like everything else), with name, content type, size and the document / chunk they belong to; the bytes live in the shared S3 file storage (see 28-11-26 — Files). Size and type limits checked before writing
 - **MCP tools**: upload a file to a document (base64 or a URL to fetch), list a document's files, read one (an image an agent can look at, a PDF page or page range), delete one. A chunk can reference an attached file by id in its markdown, so `get_doc` shows which pictures go with which task
 - **Web UI on the docs pages**: show attached images inline next to the chunk that references them, a list of the document's files with download links, and an upload form (POST form, write-then-redirect, no client-side JS)
 
@@ -71,7 +79,7 @@ Open questions: whether a PDF is stored whole or split into pages; whether to re
 - The agent opens the original PDF page of a task to check the layout or a missed reference
 - Attaching a photo or scan to any other document (plans, notes)
 
-**Depends on:** `docs/functions/docs-spec.md` (implemented)
+**Depends on:** `docs/functions/docs-spec.md` (implemented); 28-11-26 — Files: S3 file storage on Neon Object Storage
 
 ## 13-10-26 — Rework life_parts into Values
 

@@ -10,10 +10,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"personal/action/profile"
+	"personal/domain"
 	"personal/gateways"
 )
 
@@ -38,6 +40,10 @@ func (s *IntegrationTestSuite) TestProfileWeb() {
 	userID := s.createProfileUser(ctx)
 	ownDoc := s.createDoc(ctx, "Own manifest doc")
 	s.createDoc(s.otherUserContext(ctx), "Foreign manifest doc")
+	past := time.Now().AddDate(0, 0, -1)
+	journal := s.seedActivity(ctx, "Journal", domain.ProgressTypeHabitProgress, domain.ActivityStatusActive, past)
+	s.seedActivity(ctx, "Paused hobby", domain.ProgressTypeHabitProgress, domain.ActivityStatusPaused, past)
+	s.seedActivity(s.otherUserContext(ctx), "Foreign activity", domain.ProgressTypeHabitProgress, domain.ActivityStatusActive, past)
 	r := s.profileRouter(ctx)
 
 	get := func() *httptest.ResponseRecorder {
@@ -70,6 +76,10 @@ func (s *IntegrationTestSuite) TestProfileWeb() {
 		s.Contains(body, "Default: 6")
 		s.Contains(body, "Own manifest doc")
 		s.NotContains(body, "Foreign manifest doc")
+		s.Contains(body, `name="limit_exempt_activity_ids" multiple`)
+		s.Contains(body, fmt.Sprintf(`<option value="%d">Journal</option>`, journal))
+		s.NotContains(body, "Paused hobby")
+		s.NotContains(body, "Foreign activity")
 	})
 
 	s.Run("POST saves and redirects 303", func() {
@@ -85,6 +95,17 @@ func (s *IntegrationTestSuite) TestProfileWeb() {
 		body := get().Body.String()
 		s.Contains(body, `name="max_active_activities" value="5"`)
 		s.Contains(body, fmt.Sprintf(`<option value="%d" selected>Own manifest doc</option>`, ownDoc))
+	})
+
+	s.Run("POST saves the exemption selection, and clears it when nothing is selected", func() {
+		form := validForm()
+		form.Set("limit_exempt_activity_ids", fmt.Sprint(journal))
+		s.Equal(http.StatusSeeOther, post(form).Code)
+		s.Equal(fmt.Sprintf("[%d]", journal), string(s.storedSettings(ctx)["limit_exempt_activity_ids"]))
+		s.Contains(get().Body.String(), fmt.Sprintf(`<option value="%d" selected>Journal</option>`, journal))
+
+		s.Equal(http.StatusSeeOther, post(validForm()).Code)
+		s.NotContains(s.storedSettings(ctx), "limit_exempt_activity_ids")
 	})
 
 	s.Run("out-of-range value re-renders with an error and saves nothing", func() {

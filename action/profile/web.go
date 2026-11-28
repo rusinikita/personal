@@ -21,17 +21,26 @@ type docOption struct {
 	Selected bool
 }
 
+type activityOption struct {
+	ID       int64
+	Name     string
+	Selected bool
+}
+
 // settingField is one form row: a number input for an int setting, a
-// select of the user's documents for a doc setting.
+// select of the user's documents for a doc setting, a multi-select of the
+// user's active activities for an activities setting.
 type settingField struct {
-	Key         string
-	Description string
-	IsDoc       bool
-	Value       string
-	Default     int64
-	Min         int64
-	Max         int64
-	Docs        []docOption
+	Key          string
+	Description  string
+	IsDoc        bool
+	IsActivities bool
+	Value        string
+	Default      int64
+	Min          int64
+	Max          int64
+	Docs         []docOption
+	Activities   []activityOption
 }
 
 type profileFormData struct {
@@ -47,6 +56,9 @@ const profileFormSrc = `<p>Logged in as <strong>{{.Name}}</strong></p>
 {{if .IsDoc}}<select id="setting-{{.Key}}" name="{{.Key}}">
 <option value="0"{{if eq .Value "0"}} selected{{end}}>none</option>
 {{range .Docs}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Title}}</option>
+{{end}}</select>
+{{else if .IsActivities}}<select id="setting-{{.Key}}" name="{{.Key}}" multiple>
+{{range .Activities}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
 {{end}}</select>
 {{else}}<input type="number" id="setting-{{.Key}}" name="{{.Key}}" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}" required>
 <small>Default: {{.Default}}</small>
@@ -72,20 +84,35 @@ func SaveProfileWebHandler(c *gin.Context) {
 		return
 	}
 
-	posted := map[string]string{}
-	settings := map[string]int64{}
+	posted := map[string][]string{}
+	settings := map[string]settingEdit{}
 	var parseErr error
 	for _, s := range Settings {
+		if s.Kind == SettingActivities {
+			// Nothing selected in a multi-select posts no key: that clears the list.
+			raws := c.PostFormArray(s.Key)
+			posted[s.Key] = raws
+			edit := settingEdit{IDs: []int64{}}
+			for _, raw := range raws {
+				id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+				if err != nil && parseErr == nil {
+					parseErr = fmt.Errorf("%s must be activity ids", s.Key)
+				}
+				edit.IDs = append(edit.IDs, id)
+			}
+			settings[s.Key] = edit
+			continue
+		}
 		raw, ok := c.GetPostForm(s.Key)
 		if !ok {
 			continue
 		}
-		posted[s.Key] = raw
+		posted[s.Key] = []string{raw}
 		value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 		if err != nil && parseErr == nil {
 			parseErr = fmt.Errorf("%s must be an integer", s.Key)
 		}
-		settings[s.Key] = value
+		settings[s.Key] = settingEdit{Int: value}
 	}
 	if parseErr != nil {
 		renderProfilePage(c, posted, parseErr.Error())
@@ -102,7 +129,7 @@ func SaveProfileWebHandler(c *gin.Context) {
 
 // renderProfilePage shows the stored settings, or the posted values when
 // re-rendering after an error.
-func renderProfilePage(c *gin.Context, posted map[string]string, formError string) {
+func renderProfilePage(c *gin.Context, posted map[string][]string, formError string) {
 	ctx := c.Request.Context()
 	db := gateways.DBFromContext(ctx)
 	if db == nil {
@@ -122,20 +149,42 @@ func renderProfilePage(c *gin.Context, posted map[string]string, formError strin
 		return
 	}
 
+	activeActivities, err := ActiveActivities(ctx, db, userID)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "Failed to load activities: %v", err)
+		return
+	}
+
 	data := profileFormData{Name: profile.Name, Error: formError}
 	for _, sv := range profile.Settings {
 		s, _ := findSetting(sv.Key)
 		field := settingField{
-			Key:         s.Key,
-			Description: s.Description,
-			IsDoc:       s.Kind == SettingDoc,
-			Value:       strconv.FormatInt(sv.Value, 10),
-			Default:     s.Default,
-			Min:         s.Min,
-			Max:         s.Max,
+			Key:          s.Key,
+			Description:  s.Description,
+			IsDoc:        s.Kind == SettingDoc,
+			IsActivities: s.Kind == SettingActivities,
+			Value:        strconv.FormatInt(sv.Value, 10),
+			Default:      s.Default,
+			Min:          s.Min,
+			Max:          s.Max,
 		}
-		if raw, ok := posted[s.Key]; ok {
-			field.Value = raw
+		if raws, ok := posted[s.Key]; ok && !field.IsActivities {
+			field.Value = raws[0]
+		}
+		if field.IsActivities {
+			selected := map[string]bool{}
+			for _, a := range sv.Activities {
+				selected[strconv.FormatInt(a.ID, 10)] = true
+			}
+			if raws, ok := posted[s.Key]; ok {
+				selected = map[string]bool{}
+				for _, raw := range raws {
+					selected[raw] = true
+				}
+			}
+			for _, a := range activeActivities {
+				field.Activities = append(field.Activities, activityOption{ID: a.ID, Name: a.Name, Selected: selected[strconv.FormatInt(a.ID, 10)]})
+			}
 		}
 		if field.IsDoc {
 			for _, doc := range docs {

@@ -17,15 +17,15 @@ var EditProfileMCPDefinition = mcp.Tool{
 	Description: `Change one or more of the user's settings. Only the given keys change; a value equal to the default resets the key.
 
 Inputs:
-- settings: required, key → integer value, at least one key. Keys and ranges are listed by get_profile:
+- settings: required, key → value, at least one key. Keys and ranges are listed by get_profile:
   - manifest_doc_id: id of one of the user's documents (from list_docs), 0 clears it
-  - max_active_activities, max_active_activities_per_progress_type, max_achievements: 1–50
+  - max_active_activities, max_active_activities_per_progress_type, max_achievements: integer 1–50
+  - limit_exempt_activity_ids: array of ids of the user's active activities left out of the WIP limits (service activities); replaces the whole list, [] clears it
 
-An unknown key, a value out of range or a document that is not the user's own fails, and nothing is changed.`,
-}
+An unknown key, a value of the wrong shape or out of range, a document that is not the user's own, or an activity that is not the user's own active activity fails, and nothing is changed.`}
 
 type EditProfileInput struct {
-	Settings map[string]int64 `json:"settings" jsonschema:"Settings to change: key → integer value"`
+	Settings map[string]any `json:"settings" jsonschema:"Settings to change: key → integer, or array of activity ids for limit_exempt_activity_ids"`
 }
 
 type EditProfileOutput struct {
@@ -43,7 +43,12 @@ func EditProfile(ctx context.Context, _ *mcp.CallToolRequest, input EditProfileI
 		return nil, EditProfileOutput{}, fmt.Errorf("user_id not available in context")
 	}
 
-	profile, err := editProfile(ctx, db, userID, input.Settings)
+	edits, err := editsFromJSON(input.Settings)
+	if err != nil {
+		return nil, EditProfileOutput{}, err
+	}
+
+	profile, err := editProfile(ctx, db, userID, edits)
 	if err != nil {
 		return nil, EditProfileOutput{}, err
 	}

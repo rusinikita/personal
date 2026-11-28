@@ -4,6 +4,12 @@
 
 System for tracking progress across life areas, projects, and goals with periodic reflection and statistics. Supports different progress types (mood, habit progress, project progress, promise state), enables daily/weekly reflections, and provides detailed statistics on trends and completion rates. Activities can represent habits (daily recurring), projects (time-bound with completion), or maintenance goals (ongoing without completion). Each activity also carries a set of **steps** — concrete, short-horizon next-actions (days to a couple weeks out) that were previously scattered informally in note text or activity descriptions. A `repeatable` step is **executed** rather than closed: a progress point can mark one repeatable step as done (`executed_step_id`), the step stays active, and its history (last done, times done in the past 30 days) shows in chat and on the drill-down, so the monthly review can find repeatable steps not done for a month.
 
+**WIP limit.** Active activities are capped: at most `max_active_activities` in total and at most `max_active_activities_per_progress_type` of one `progress_type`. Both values come from the user's profile settings (`profile-spec.md`).
+- **What counts:** every activity with `status = active`, future-dated ones (`started_at` in the future) included. A future one turns active by itself when its date comes, with no write to check. Activities listed in the `limit_exempt_activity_ids` setting count toward neither limit.
+- **When it is checked:** on every write that makes an activity start counting toward a limit. That covers `create_activity`, plus `edit_activity` setting `status` to `active` on a non-active activity or changing the `progress_type` of an active one. Both tools call one shared check, `checkActivityLimits`.
+- **Never blocked:** a write that adds nothing to either count, such as renaming an activity, pausing one, or any edit after the user has lowered a limit below the current count.
+- **Error:** names the limit that is full (`"active activity limit reached (6 of 6)"`, `"active habit_progress limit reached (3 of 3)"`) and lists the activities filling it as id «name». The caller can then pause, finish or drop one first.
+
 ## Architecture Diagrams
 
 ### Entity Relation Diagram
@@ -420,13 +426,27 @@ type ProgressRepository interface {
 }
 ```
 
+No new repository method for the WIP limit: the count reuses `ListActivities` (`Statuses: [active]`, once as is and once with `FutureOnly: true`) and is tallied in Go.
+
+### WIP Limit Check
+
+```go
+package progress
+
+// checkActivityLimits is the one WIP-limit check shared by create_activity and
+// edit_activity. before is nil on create; after is the activity as it will be
+// written. Returns nil when the write adds nothing to any count. Limits come
+// from profile.LoadLimits (see profile-spec.md).
+func checkActivityLimits(ctx context.Context, db gateways.DB, userID int64, before *domain.Activity, after domain.Activity) error
+```
+
 ## MCP Tools
 
 ### create_activity
-Creates a new trackable activity (name, progress_type, frequency_days, optional life_part_ids/description/started_at). Validates progress_type enum and frequency_days >= 1.
+Creates a new trackable activity (name, progress_type, frequency_days, optional life_part_ids/description/started_at). Validates progress_type enum and frequency_days >= 1. Rejects the new activity when it would break the WIP limit (`checkActivityLimits`, see Overview).
 
 ### edit_activity
-Updates mutable fields (name, description, frequency_days, life_part_ids, progress_type, status, deferred_until, started_at, ended_at) of an existing activity. At least one field required; unspecified fields keep their current value. Changing `progress_type` does not touch existing points — use `edit_progress_point` per point to remap stale values to the new type's semantics. `status` moves an activity between active/paused/finished/dropped directly — this is also how an activity is marked complete (`status: "finished"` or `status: "dropped"`, together with `ended_at`) now that there's no separate `finish_activity` tool; `deferred_until` is only meaningful alongside `status=paused`.
+Updates mutable fields (name, description, frequency_days, life_part_ids, progress_type, status, deferred_until, started_at, ended_at) of an existing activity. At least one field required; unspecified fields keep their current value. Changing `progress_type` does not touch existing points — use `edit_progress_point` per point to remap stale values to the new type's semantics. `status` moves an activity between active/paused/finished/dropped directly — this is also how an activity is marked complete (`status: "finished"` or `status: "dropped"`, together with `ended_at`) now that there's no separate `finish_activity` tool; `deferred_until` is only meaningful alongside `status=paused`. Rejects the edit and changes nothing when making the activity active, or moving an active one to another `progress_type`, would break the WIP limit (`checkActivityLimits`, see Overview).
 
 ### delete_activity
 Permanently deletes an activity by ID, scoped to the owning user — including all its `activity_progress` history (`ON DELETE CASCADE`). This is different from `status: "dropped"` via `edit_activity`: dropping keeps the activity and its history around (just marked over, still shows in the finished/dropped list and in stats), while `delete_activity` erases the row and its progress points for good. Errors if the activity doesn't exist / isn't owned by the user, or if an achievement still references it (`achievements.activity_id` has no `ON DELETE CASCADE` — the achievement must be deleted or repointed first). Cannot be undone.
@@ -791,11 +811,14 @@ In `tests/progress_test.go`:
 - `TestEditActivity_*`: mark finished; mark paused with deferred until; invalid status; update name; update description; clear description; update frequency days; update multiple fields; not found; no fields provided; invalid frequency days; update progress type; invalid progress type
 - `TestDeleteActivity_*`: success; not found; blocked by achievement reference
 - `TestCreateActivity_*`: success; with all fields; invalid progress type; invalid frequency days; empty name; future started at, not in list
+- `TestCreateActivity_Limits`: total limit reached, rejected with the counted activities listed; per-type limit reached, rejected; paused, finished and dropped activities don't count; future-dated active activity counts; exempt activity doesn't count; limit changed in settings applies; other user's activities don't count
+- `TestEditActivity_Limits`: resuming a paused activity at total limit, rejected and unchanged; changing progress type into a full type, rejected; resuming within limit succeeds; renaming while over a lowered limit succeeds; pausing while over limit succeeds; exempt activity resumes when full
 - `TestEditProgressPoint_*`: update value; clear note; update hours left and progress at; not found; no fields provided; invalid value; refreshes last point at
 - `TestDeleteProgressPoint_*`: success; not found; refreshes last point at
 
 ## Changelog
 
+- **28-11-26** — WIP limit enforced on every write that makes an activity count toward it (`create_activity`, `edit_activity` on status and progress_type), through one shared `checkActivityLimits`; limits and exemptions come from profile settings (Overview, Go Code Structure, MCP Tools, E2E Tests)
 - **03-10-26** — migrated to the new spec template: removed Best Practices Applied and the sequence diagrams together with every reference to them; added E2E Tests; added Changelog (Architecture Diagrams, E2E Tests, Changelog)
 - **29-09-26** — `create_step` accepts an optional `created_by_progress_point_id` (Architecture Diagrams, Go Code Structure, MCP Tools)
 - **26-09-26** — executions of repeatable steps are tracked (Overview, Architecture Diagrams, Database Schema, Go Code Structure, MCP Tools, HTTP Handlers)

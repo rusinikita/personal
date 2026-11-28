@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -57,7 +58,7 @@ func (s *IntegrationTestSuite) TestGetProfile() {
 
 	s.Run("changed setting shows its value, manifest shows the document title", func() {
 		docID := s.createDoc(ctx, "My manifest")
-		_, _, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]int64{
+		_, _, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{
 			"max_achievements": 4,
 			"manifest_doc_id":  docID,
 		}})
@@ -70,6 +71,18 @@ func (s *IntegrationTestSuite) TestGetProfile() {
 		s.Equal(docID, manifest.Value)
 		s.Equal("My manifest", manifest.DocTitle)
 	})
+
+	s.Run("limit_exempt_activity_ids lists activities with names, a deleted activity left out", func() {
+		past := time.Now().AddDate(0, 0, -1)
+		journal := s.seedActivity(ctx, "Journal", domain.ProgressTypeHabitProgress, domain.ActivityStatusActive, past)
+		planning := s.seedActivity(ctx, "Weekly planning", domain.ProgressTypeHabitProgress, domain.ActivityStatusActive, past)
+		s.setProfileSettings(ctx, map[string]any{"limit_exempt_activity_ids": []int64{journal, planning}})
+		s.Require().NoError(s.Repo().DeleteActivity(ctx, planning, userID))
+
+		_, out, err := profile.GetProfile(ctx, nil, profile.GetProfileInput{})
+		s.Require().NoError(err)
+		s.Equal([]profile.SettingActivity{{ID: journal, Name: "Journal"}}, settingByKey(s.T(), out.Profile, "limit_exempt_activity_ids").Activities)
+	})
 }
 
 func (s *IntegrationTestSuite) TestEditProfile() {
@@ -79,7 +92,7 @@ func (s *IntegrationTestSuite) TestEditProfile() {
 	foreignDoc := s.createDoc(s.otherUserContext(ctx), "Foreign doc")
 
 	s.Run("one setting changes, others stay", func() {
-		_, out, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]int64{"max_active_activities": 8}})
+		_, out, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{"max_active_activities": 8}})
 		s.Require().NoError(err)
 		s.Equal(int64(8), settingByKey(s.T(), out.Profile, "max_active_activities").Value)
 		s.Equal(int64(3), settingByKey(s.T(), out.Profile, "max_active_activities_per_progress_type").Value)
@@ -87,34 +100,61 @@ func (s *IntegrationTestSuite) TestEditProfile() {
 	})
 
 	s.Run("value equal to default removes the key", func() {
-		_, _, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]int64{"max_active_activities": 6}})
+		_, _, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{"max_active_activities": 6}})
 		s.Require().NoError(err)
 		s.NotContains(s.storedSettings(ctx), "max_active_activities")
 	})
 
 	s.Run("set and clear manifest_doc_id", func() {
-		_, out, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]int64{"manifest_doc_id": ownDoc}})
+		_, out, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{"manifest_doc_id": ownDoc}})
 		s.Require().NoError(err)
 		s.Equal(ownDoc, settingByKey(s.T(), out.Profile, "manifest_doc_id").Value)
 
-		_, out, err = profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]int64{"manifest_doc_id": 0}})
+		_, out, err = profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{"manifest_doc_id": 0}})
 		s.Require().NoError(err)
 		s.Equal(int64(0), settingByKey(s.T(), out.Profile, "manifest_doc_id").Value)
 		s.NotContains(s.storedSettings(ctx), "manifest_doc_id")
 	})
 
+	past := time.Now().AddDate(0, 0, -1)
+	activeA := s.seedActivity(ctx, "Active A", domain.ProgressTypeHabitProgress, domain.ActivityStatusActive, past)
+	activeB := s.seedActivity(ctx, "Active B", domain.ProgressTypeMood, domain.ActivityStatusActive, past)
+	pausedID := s.seedActivity(ctx, "Paused", domain.ProgressTypeMood, domain.ActivityStatusPaused, past)
+	foreignActivity := s.seedActivity(s.otherUserContext(ctx), "Foreign", domain.ProgressTypeMood, domain.ActivityStatusActive, past)
+
+	s.Run("set, replace and clear limit_exempt_activity_ids", func() {
+		_, out, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{"limit_exempt_activity_ids": []int64{activeA, activeA}}})
+		s.Require().NoError(err)
+		s.Equal([]profile.SettingActivity{{ID: activeA, Name: "Active A"}}, settingByKey(s.T(), out.Profile, "limit_exempt_activity_ids").Activities)
+		s.Equal(json.RawMessage(fmt.Sprintf("[%d]", activeA)), s.storedSettings(ctx)["limit_exempt_activity_ids"])
+
+		_, out, err = profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{"limit_exempt_activity_ids": []any{float64(activeB)}}})
+		s.Require().NoError(err)
+		s.Equal([]profile.SettingActivity{{ID: activeB, Name: "Active B"}}, settingByKey(s.T(), out.Profile, "limit_exempt_activity_ids").Activities)
+
+		_, out, err = profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{"limit_exempt_activity_ids": []int64{}}})
+		s.Require().NoError(err)
+		s.Empty(settingByKey(s.T(), out.Profile, "limit_exempt_activity_ids").Activities)
+		s.NotContains(s.storedSettings(ctx), "limit_exempt_activity_ids")
+	})
+
 	failures := []struct {
 		name     string
-		settings map[string]int64
+		settings map[string]any
 		wantErr  string
 	}{
-		{"empty settings", map[string]int64{}, "settings is required"},
-		{"unknown key", map[string]int64{"max_ideas": 3}, "unknown setting"},
-		{"value below min", map[string]int64{"max_achievements": 0}, "between 1 and 50"},
-		{"value above max", map[string]int64{"max_achievements": 51}, "between 1 and 50"},
-		{"other user's document", map[string]int64{"manifest_doc_id": foreignDoc}, "not found"},
-		{"non-existent document", map[string]int64{"manifest_doc_id": foreignDoc + 1000}, "not found"},
-		{"one invalid key among valid ones", map[string]int64{"max_achievements": 2, "max_active_activities": 99}, "between 1 and 50"},
+		{"empty settings", map[string]any{}, "settings is required"},
+		{"unknown key", map[string]any{"max_ideas": 3}, "unknown setting"},
+		{"value below min", map[string]any{"max_achievements": 0}, "between 1 and 50"},
+		{"value above max", map[string]any{"max_achievements": 51}, "between 1 and 50"},
+		{"other user's document", map[string]any{"manifest_doc_id": foreignDoc}, "not found"},
+		{"non-existent document", map[string]any{"manifest_doc_id": foreignDoc + 1000}, "not found"},
+		{"paused activity", map[string]any{"limit_exempt_activity_ids": []int64{pausedID}}, "is not active"},
+		{"other user's activity", map[string]any{"limit_exempt_activity_ids": []int64{foreignActivity}}, "not found"},
+		{"non-existent activity", map[string]any{"limit_exempt_activity_ids": []int64{foreignActivity + 1000}}, "not found"},
+		{"number instead of array", map[string]any{"limit_exempt_activity_ids": activeA}, "must be an array"},
+		{"array instead of number", map[string]any{"max_achievements": []int64{3}}, "must be an integer"},
+		{"one invalid key among valid ones", map[string]any{"max_achievements": 2, "max_active_activities": 99}, "between 1 and 50"},
 	}
 	for _, tt := range failures {
 		s.Run(tt.name, func() {

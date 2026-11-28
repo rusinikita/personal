@@ -7,6 +7,8 @@ package tests
 // exercise_total_volume/activity_occurrence_count/activity_streak_count/manual).
 
 import (
+	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"personal/action/money"
 	"personal/action/progress"
 	"personal/domain"
+	"personal/gateways"
 )
 
 // --- create_achievement -------------------------------------------------------------
@@ -552,3 +555,109 @@ func (s *IntegrationTestSuite) TestLogAchievementProgress_NonManualAchievementRe
 }
 
 func strPtr(s string) *string { return &s }
+
+// --- achievement limit (create_achievement / update_achievement) -------------
+
+func (s *IntegrationTestSuite) createManualAchievement(ctx context.Context, name string, startsAt time.Time, endsAt *time.Time) achievements.CreateAchievementOutput {
+	_, out, err := achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{
+		Name: name, AchievementType: "manual", TargetValue: 10, StartsAt: &startsAt, EndsAt: endsAt,
+	})
+	s.Require().NoError(err)
+	return out
+}
+
+func (s *IntegrationTestSuite) TestCreateAchievement_Limit() {
+	ctx := s.Context()
+	s.createProfileUser(ctx)
+	now := time.Now().UTC()
+	weekAgo, yesterday, nextMonth := now.AddDate(0, 0, -7), now.AddDate(0, 0, -1), now.AddDate(0, 1, 0)
+
+	// Expired achievements and another user's don't count.
+	expired := s.createManualAchievement(ctx, "Expired", weekAgo, &yesterday)
+	s.Require().Empty(expired.Error)
+	other := s.otherUserContext(ctx)
+	for i := 0; i < 6; i++ {
+		s.Require().Empty(s.createManualAchievement(other, fmt.Sprintf("Foreign %d", i), weekAgo, nil).Error)
+	}
+
+	s.Run("met and future-starting achievements count", func() {
+		met := s.createManualAchievement(ctx, "Met", weekAgo, nil)
+		s.Require().Empty(met.Error)
+		value := 10.0
+		_, upd, err := achievements.UpdateAchievement(ctx, nil, achievements.UpdateAchievementInput{AchievementID: met.ID, CurrentValue: &value})
+		s.Require().NoError(err)
+		s.Require().Empty(upd.Error)
+
+		s.Require().Empty(s.createManualAchievement(ctx, "Future", nextMonth, nil).Error)
+		for i := 0; i < 4; i++ {
+			s.Require().Empty(s.createManualAchievement(ctx, fmt.Sprintf("Open %d", i), weekAgo, nil).Error)
+		}
+	})
+
+	s.Run("at limit, rejected with the counted achievements listed", func() {
+		out := s.createManualAchievement(ctx, "Seventh", weekAgo, nil)
+		s.Contains(out.Error, "achievement limit reached (6 of 6)")
+		s.Contains(out.Error, "«Met»")
+		s.Contains(out.Error, "«Future»")
+		s.NotContains(out.Error, "«Expired»")
+		s.Zero(out.ID)
+	})
+
+	s.Run("already-expired backdated achievement allowed at limit", func() {
+		s.Empty(s.createManualAchievement(ctx, "Old one", weekAgo, &yesterday).Error)
+	})
+
+	s.Run("limit changed in settings applies", func() {
+		s.setProfileSettings(ctx, map[string]any{"max_achievements": 7})
+		s.Empty(s.createManualAchievement(ctx, "Seventh", weekAgo, nil).Error)
+	})
+}
+
+func (s *IntegrationTestSuite) TestUpdateAchievement_Limit() {
+	ctx := s.Context()
+	s.createProfileUser(ctx)
+	s.setProfileSettings(ctx, map[string]any{"max_achievements": 2})
+	now := time.Now().UTC()
+	weekAgo, yesterday, nextMonth := now.AddDate(0, 0, -7), now.AddDate(0, 0, -1), now.AddDate(0, 1, 0)
+
+	expired := s.createManualAchievement(ctx, "Expired", weekAgo, &yesterday)
+	open1 := s.createManualAchievement(ctx, "Open 1", weekAgo, nil)
+	s.createManualAchievement(ctx, "Open 2", weekAgo, nil)
+
+	update := func(input achievements.UpdateAchievementInput) achievements.UpdateAchievementOutput {
+		_, out, err := achievements.UpdateAchievement(ctx, nil, input)
+		s.Require().NoError(err)
+		return out
+	}
+	endsAt := func(id int64) *time.Time {
+		g, err := s.Repo().GetAchievement(ctx, id, gateways.UserIDFromContext(ctx))
+		s.Require().NoError(err)
+		return g.EndsAt
+	}
+
+	s.Run("extending ends at of an expired achievement at limit, rejected and unchanged", func() {
+		out := update(achievements.UpdateAchievementInput{AchievementID: expired.ID, EndsAt: &nextMonth})
+		s.Contains(out.Error, "achievement limit reached (2 of 2)")
+		s.Require().NotNil(endsAt(expired.ID))
+		s.WithinDuration(yesterday, *endsAt(expired.ID), time.Second)
+	})
+
+	s.Run("clearing ends at of an expired achievement at limit, rejected", func() {
+		out := update(achievements.UpdateAchievementInput{AchievementID: expired.ID, ClearEndsAt: true})
+		s.Contains(out.Error, "achievement limit reached")
+		s.NotNil(endsAt(expired.ID))
+	})
+
+	s.Run("renaming while over a lowered limit succeeds", func() {
+		s.setProfileSettings(ctx, map[string]any{"max_achievements": 1})
+		name := "Open 1 renamed"
+		s.Empty(update(achievements.UpdateAchievementInput{AchievementID: open1.ID, Name: &name}).Error)
+	})
+
+	s.Run("same within limit succeeds", func() {
+		s.setProfileSettings(ctx, map[string]any{"max_achievements": 3})
+		s.Empty(update(achievements.UpdateAchievementInput{AchievementID: expired.ID, EndsAt: &nextMonth}).Error)
+		s.NotNil(endsAt(expired.ID))
+		s.True(endsAt(expired.ID).After(now))
+	})
+}
