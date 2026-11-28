@@ -165,7 +165,7 @@ Agent should name the test files in `tests/` and list one bullet per test functi
 
 ### Changelog
 
-Last section of the document. Agent should add one entry for every change request to the document, newest first, headed by the date (`DD-MM-YY`). Each entry says in one or two lines what changed and which sections were touched, so a reviewer can find the diff without rereading the whole document. A new document starts with a single "initial version" entry. Existing entries are never rewritten or removed.
+Last section of the document. Agent should add one entry for every change request to the document, newest first, headed by the date (`DD-MM-YY`). Each entry says in one or two lines what changed and which sections were touched, so a reviewer can find the diff without rereading the whole document. A new document starts with a single "initial version" entry. Changes made on the same day go into one entry for that date: extend today's entry instead of adding a second one. Entries from earlier days are never rewritten or removed.
 
 ## AI-Driven Development Convention
 
