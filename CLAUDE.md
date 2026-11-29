@@ -210,6 +210,7 @@ In each development session, the AI agent MUST follow these instructions. NO EXC
 - Run `make build-app` to check compilation (NEVER use `go build` directly)
 - Run `make test` to verify tests pass (NEVER use `go test` directly)
 - Fix any build or test failures
+- If the feature adds or changes a web page: add fixture rows to `cmd/webui-preview/fixtures.sql` (user 1, timestamps relative to `now()`, `setval` for every new table with explicit ids) so each new page and each of its states has data in preview mode, then run `make preview-webui` in the background, open every new or changed page (log in as `user` / `1234`) and submit its forms, and stop the server when done. The feature is not done until it works in preview mode
 - Follow project architecture from docs/architecture.md
 - Use existing patterns from codebase
 
@@ -223,4 +224,4 @@ In each development session, the AI agent MUST follow these instructions. NO EXC
 - Refactor code if needed for feature
 - Iterate on tests and implementation together until all tests pass
 
-**Stage 2 deliverable:** Working, tested feature implementation with all E2E tests passing
+**Stage 2 deliverable:** Working, tested feature implementation with all E2E tests passing and, for web pages, preview fixtures that show the feature in `make preview-webui`
