@@ -36,7 +36,8 @@ Tools live in `action/progress` and `action/achievements`.
 Tools: `create_plan`, `get_plan`, `list_plans`, `edit_plan`, `add_plan_blocks`, `edit_plan_block`, `delete_plan_block`, `mark_plan_block_done`, `delete_plan`.
 
 - The plan of a period: a focus and an ordered queue of untimed blocks, each a session of work on an activity (optionally a step, or a spike on an idea). At most one open plan; `create_plan` at the planning ritual ends the open one.
-- "What's next" / "I did it": `get_plan` (its `current_block_id`), then `mark_plan_block_done` with the user's comment. The ritual itself (focus, spike blocks, the planning block of 70) is in «Ритуалы и процесс»; the rules are in `docs/functions/planning-spec.md`.
+- Planning / weekly ritual session: `get_plan` first (the current plan: focus, done and pending blocks), then follow «Ритуалы и процесс» section «Неделя (ретро + планирование)» — the summary of 70 is written by `mark_plan_block_done` on the old plan's block of 70 *before* `create_plan`, which ends the old plan.
+- "What's next" / "I did it": `get_plan` (its `current_block_id`), then `mark_plan_block_done` with the user's words as `comment`. Fields and rules are in «Механика системы» section «План».
 
 ## Ideas
 
