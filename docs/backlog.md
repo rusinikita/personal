@@ -91,6 +91,19 @@ Rename and rework `life_parts` into `values` — the user's personal values — 
 
 **Open question:** decide in the feature doc whether the link description is required or optional, and whether the kind of contribution (supports / advances / protects) is a structured field or stays inside the free text.
 
+## 29-11-26 — Personal links for screen pages instead of the default user
+
+The e-ink pages open without a login and fall back to user 1: `GET /web/progress`, `GET /web/achievements/eink`, and `GET /web/plan/eink` from `docs/functions/planning-spec.md`. Replace the fallback with a personal link that identifies the user, like `/web/plan/eink?key=<key>`. The screen pages read the user only from the key; with no key or a bad one they return 401, and the fallback to user 1 is removed. The key is long-lived, since a display is set up once, and can be revoked. The user gets a link from a profile page action or an MCP tool.
+
+Two ways to make the key, to choose in the feature document:
+
+- **Signed JWT:** signed with the existing JWT secret (`docs/functions/auth-spec.md`), with the user id inside and its own `aud`, so a web session token or an MCP bearer token can't be used as one. Nothing is stored, but the link is long, and revoking one link without changing the secret needs a token id or a per-user version kept in the profile settings.
+- **Sqids:** a short, readable key. Sqids only encodes numbers and has no secret: anyone who knows the alphabet can decode a key or make one for another user id. So the encoded number must not be the user id. It has to be the id of a random row in a new link table that stores the user and the page, and revoking a link deletes that row. The other option is to add a random component to the encoded numbers and check it against the stored value.
+
+**Why:** anyone who knows the URL sees user 1's data. And with real users in the `users` table, a second user can't have their own screens at all.
+
+**Depends on:** `docs/functions/auth-spec.md` (implemented), `docs/functions/profile-spec.md` (implemented)
+
 ## 01-11-26 — New glanceable dashboard for e-ink displays and a desk tablet
 
 Come up with a new visualization for the e-ink displays and for a tablet hanging on the desk: one shared dashboard that shows the most important things at once, or rotates through them one at a time.
