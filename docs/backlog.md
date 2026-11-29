@@ -91,18 +91,6 @@ Rename and rework `life_parts` into `values` — the user's personal values — 
 
 **Open question:** decide in the feature doc whether the link description is required or optional, and whether the kind of contribution (supports / advances / protects) is a structured field or stays inside the free text.
 
-## 01-11-26 — Move the web UI to a PWA
-
-Turn the web pages into an installable Progressive Web App, so they open from the phone's home screen like a native app instead of as a browser tab.
-
-- Web app manifest: name, icons, theme color, `display: standalone`, linked from the shared `webui` shell.
-- Service worker: registered from the shell, served from the root path so its scope covers all pages; caches static assets.
-- Mobile fit: the shared shell and `webui` components work in standalone mode (safe areas, no browser back button).
-
-**Why:** The web pages are used on the go, for example logging sets during a workout, and reaching them through a browser tab is slower than opening an app. A PWA gives an app-like entry point without building and maintaining a native client.
-
-**Open question:** decide in the feature doc whether the service worker is an accepted exception to the "no client-side JS" rule for web pages, and how much offline support is needed: only caching static assets and an offline page, or also queuing writes such as logged sets.
-
 ## 01-11-26 — New glanceable dashboard for e-ink displays and a desk tablet
 
 Come up with a new visualization for the e-ink displays and for a tablet hanging on the desk: one shared dashboard that shows the most important things at once, or rotates through them one at a time.

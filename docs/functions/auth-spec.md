@@ -211,7 +211,7 @@ Applied to the `/app` route group (and skippable via `AUTH_DISABLED`). Validates
 `GET /web/login` — renders the cookie-login form (username/password + hidden `csrf_token` + hidden `redirect`) through `webui.RenderPage`. Sets the `csrf_token` cookie (short-lived, non-httpOnly, `SameSite=Lax`) if not already present, and embeds the same value in the form.
 
 ### WebLoginHandler
-`POST /web/login` — rejects the request (400) unless the posted `csrf_token` matches the `csrf_token` cookie. Validates `username`/`password` against the `users` table (same check as OAuth). On success, signs a JWT with the same `Claims` shape and secret as the access token (without `aud`) and a 14-day expiry, sets it as the `session` cookie (`httpOnly`, `Secure`, `SameSite=Lax`), and redirects to the posted `redirect` value if it's a safe same-site relative path, else to `/web/design-system`. On failure, re-renders the login page with an error message.
+`POST /web/login` — rejects the request (400) unless the posted `csrf_token` matches the `csrf_token` cookie. Validates `username`/`password` against the `users` table (same check as OAuth). On success, signs a JWT with the same `Claims` shape and secret as the access token (without `aud`) and a 14-day expiry, sets it as the `session` cookie (`httpOnly`, `Secure`, `SameSite=Lax`), and redirects to the posted `redirect` value if it's a safe same-site relative path, else to `/web/plan` (the plan screen, also where `/` and the installed app open, `webui-spec.md`). On failure, re-renders the login page with an error message.
 
 ### WebLogoutHandler
 `GET /web/logout` — clears the `session` cookie and redirects to `/web/login`. A plain `<a href>` in the shell's user dropdown (see `webui-spec.md`) is enough to trigger it — no CSRF check needed, so it doesn't need to be a POST/form.
@@ -261,12 +261,13 @@ In `tests/auth_test.go`:
 
 In `tests/auth_web_session_test.go`:
 
-- `TestWebLogin_*`: GET, renders form with CSRF cookie and hidden field; GET, preserves redirect param; POST, valid credentials, sets session cookie and redirects; POST, valid credentials, then protected route sees user; POST, wrong password, does not set session cookie; POST, CSRF mismatch, rejected; POST, missing CSRF cookie, rejected; POST, open redirect guard, rejects absolute URL; POST, open redirect guard, rejects protocol relative URL; POST, no redirect param, falls back to design system
+- `TestWebLogin_*`: GET, renders form with CSRF cookie and hidden field; GET, preserves redirect param; POST, valid credentials, sets session cookie and redirects; POST, valid credentials, then protected route sees user; POST, wrong password, does not set session cookie; POST, CSRF mismatch, rejected; POST, missing CSRF cookie, rejected; POST, open redirect guard, rejects absolute URL; POST, open redirect guard, rejects protocol relative URL; POST, no redirect param or an unsafe one, falls back to `/web/plan`
 - `TestWebMiddleware_*`: no cookie, redirects to login with redirect param; tampered cookie, redirects to login
 - `TestWebLogout_*`: clears session cookie and redirects to login; is plain GET link, no CSRF required
 
 ## Changelog
 
+- **29-11-26** — login without a safe `redirect` lands on `/web/plan` instead of `/web/design-system` (HTTP Handlers, E2E Tests)
 - **21-11-26** — one optional static confidential client from env vars (`OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_CLIENT_REDIRECT_URIS`) for clients without CIMD (Gemini); secret checked at the token endpoint via `client_secret_post`/`client_secret_basic`; no DCR (Overview, Architecture Diagrams, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)
 - **21-11-26** — login store moves from the `USERS` env var to the `users` table (bcrypt hashes, `profile-spec.md`); `USERS` retired, users moved by hand with SQL; `auth.User` removed (Overview, Database Schema, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)
 - **03-11-26** — OAuth rework (chosen over Neon Auth): codes and rotating refresh tokens in Postgres instead of memory; clients identified by CIMD on allowed hosts (`claude.ai`, `chatgpt.com`) instead of the hardcoded client, public clients only; required S256 PKCE, `redirect_uri` checks, `iss` in authorization responses; 1-hour access token with `aud` from `resource`; protected resource metadata; no OIDC scopes; escaped login page naming the `client_id` host (Overview, Architecture Diagrams, Database Schema, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)

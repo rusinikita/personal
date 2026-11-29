@@ -30,14 +30,20 @@ var tmpl = template.Must(template.New("webui").Funcs(funcMap).ParseFS(templatesF
 // is loaded only when the content has a diagram block (see RenderMarkdown).
 func RenderPage(w io.Writer, data PageData) error {
 	return tmpl.ExecuteTemplate(w, "layout", layoutRenderData{
-		PageData: data,
-		Mermaid:  strings.Contains(string(data.Content), mermaidBlockOpen),
+		PageData:   data,
+		Mermaid:    strings.Contains(string(data.Content), mermaidBlockOpen),
+		PicoURL:    PicoCSSURL,
+		ThemeLight: themeLight,
+		ThemeDark:  themeDark,
 	})
 }
 
 type layoutRenderData struct {
 	PageData
-	Mermaid bool
+	Mermaid    bool
+	PicoURL    string
+	ThemeLight string
+	ThemeDark  string
 }
 
 // tableCellRenderData is one <td>'s text plus its resolved alignment — cells

@@ -75,7 +75,7 @@ func fixtureCalendarWeeks() [][]CalendarDay {
 // language can be reviewed before any real dashboard is wired up. It
 // touches no database — every value below is a fixture.
 func DesignSystemHandler(c *gin.Context) {
-	nav := BuildNav(NavDesignSystem)
+	nav := BuildNav("")
 
 	stats := []StatTileData{
 		{Label: "Current balance", Value: "€4,231", SubLabel: "vs last month: +€120"},

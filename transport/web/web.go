@@ -36,12 +36,18 @@ func Register(router gin.IRouter, db gateways.DB, fileStorage gateways.FileStora
 		webAuth = auth.WebMiddleware()
 	}
 
-	redirectToDesignSystem := func(c *gin.Context) {
-		c.Redirect(http.StatusFound, "/web/design-system")
+	redirectToPlan := func(c *gin.Context) {
+		c.Redirect(http.StatusFound, "/web/plan")
 	}
-	router.GET("/", redirectToDesignSystem)
-	router.GET("/web", redirectToDesignSystem)
-	router.GET("/web/", redirectToDesignSystem)
+	router.GET("/", redirectToPlan)
+	router.GET("/web", redirectToPlan)
+	router.GET("/web/", redirectToPlan)
+
+	// Installable web app: public, no user data (webui-spec.md).
+	router.GET("/manifest.webmanifest", webui.ManifestHandler)
+	router.GET("/sw.js", webui.ServiceWorkerHandler)
+	router.GET("/web/offline", webui.OfflinePageHandler)
+	router.GET("/web/static/*filepath", webui.StaticHandler)
 
 	router.GET("/web/login", auth.WebLoginPageHandler)
 	router.POST("/web/login", dbMiddleware(db), auth.WebLoginHandler)

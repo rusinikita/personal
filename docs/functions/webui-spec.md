@@ -4,9 +4,11 @@
 
 Shared visual language and reusable Go `html/template` building blocks for the *new* `/web/*` dashboard pages (Money, Progress browse view, Workouts, Achievements) plus `/money/import`. Provides one page shell (header/nav/footer), a data table component, summary/stat tiles, a line chart, a bar chart, a combo chart, a dual-axis line chart, a month-grid calendar, a drill-down/detail layout, an achievement-progress tile grid, a compact action bar, and a markdown renderer with Mermaid diagrams, all themed consistently (light + dark) from a single place.
 
-Built on **Pico CSS** (classless CSS framework, loaded via CDN) for base typography/layout/forms, plus a small hand-written CSS layer on top for the pieces Pico doesn't cover (nav active state, stat tile emphasis, chart container). Charts are rendered with **Chart.js** (also CDN), fed by server-rendered JSON data — no hand-rolled SVG/canvas math to maintain. Diagrams in markdown are drawn by **Mermaid** (also CDN), loaded only on pages that contain one; each diagram can be zoomed and dragged with **svg-pan-zoom** (also CDN, same condition).
+Built on **Pico CSS** (classless CSS framework, a pinned copy embedded into the binary and served by the app from `/web/static/`) for base typography/layout/forms, plus a small hand-written CSS layer on top for the pieces Pico doesn't cover (nav active state, stat tile emphasis, chart container). Charts are rendered with **Chart.js** (also CDN), fed by server-rendered JSON data — no hand-rolled SVG/canvas math to maintain. Diagrams in markdown are drawn by **Mermaid** (also CDN), loaded only on pages that contain one; each diagram can be zoomed and dragged with **svg-pan-zoom** (also CDN, same condition).
 
 This is a **presentation-only, infrastructure layer**: it owns no database tables and no MCP tools. It exposes exactly one HTTP route of its own — a **demo/style-guide page** (`GET /web/design-system`) showing every component with sample data, so the design language can be reviewed and iterated on before any of the real dashboards (Money, Progress browse, Workouts, Achievements) exist. All other pages are built by other actions' HTTP handlers (`action/money`, `action/progress`, `action/workout`, `action/achievements`), which import this package and call it to render their pages.
+
+**Installable app (PWA):** the pages built on the shell can be installed on a phone's home screen and open in their own window (`display: standalone`). The shell links a web app manifest and registers a service worker. The service worker is the one exception to "no client-side JS" besides the chart and diagram scripts. It does two things only. It keeps a few static files in its cache: the offline page, Pico CSS and the icons. And when a page can't be loaded because there is no network, it shows the offline page. It never caches pages with user data and doesn't intercept POST requests, so nothing can be written without a network. The static files, the manifest, the service worker and the offline page are public (no `WebMiddleware`), because they hold no user data. The installed app opens on the plan screen `GET /web/plan` (`planning-spec.md`), so the PWA ships after that page or together with it.
 
 **Explicitly out of scope / untouched:** `action/progress/dashboard_web.go` (`/web/progress`) is a separate, purpose-built black-and-white fixed-viewport page for screenshot/e-ink display. It does not use this design system and must not be modified as part of this work.
 
@@ -26,8 +28,9 @@ Not applicable — this is a presentation layer with no database tables of its o
 graph TB
     Browser[Human user / browser]
 
+    SW[Service worker /sw.js<br/>runs in the browser:<br/>caches offline page, Pico, icons;<br/>offline page when there is no network]
+
     subgraph "CDN (static assets, no server dependency)"
-        Pico[Pico CSS]
         ChartJS[Chart.js]
         Mermaid[Mermaid<br/>only on pages with a diagram]
         PanZoom[svg-pan-zoom<br/>only on pages with a diagram]
@@ -35,6 +38,7 @@ graph TB
 
     subgraph "action/webui (design system)"
         Demo[GET /web/design-system<br/>demo/style-guide handler — OWN route]
+        PWA[GET /manifest.webmanifest, GET /sw.js,<br/>GET /web/offline, GET /web/static/*<br/>public, OWN routes]
         Shell[Page shell template<br/>header/nav/footer]
         Table[Table component]
         Stat[Stat tile component]
@@ -63,8 +67,10 @@ graph TB
     Browser --> WorkoutH
     Browser --> ImportH
     Browser -->|GET /web/achievements| AchievementsH
-    Browser -->|loads via link/script tag in shell head| Pico
-    Browser --> ChartJS
+    Browser -->|manifest + Pico CSS links in shell head,<br/>registers the service worker| PWA
+    Browser --> SW
+    SW -->|on install: offline page, Pico, icons| PWA
+    Browser -->|loads via script tag in shell head| ChartJS
     Browser -->|only when the page has a diagram| Mermaid
     Browser -->|only when the page has a diagram| PanZoom
     Browser -->|GET /web/docs/:id| DocsH
@@ -94,6 +100,7 @@ graph TB
     style Browser fill:#e1f5ff
     style Shell fill:#ffe1e1
     style Demo fill:#fff3cd
+    style PWA fill:#fff3cd
 ```
 
 ## Database Schema
@@ -116,6 +123,17 @@ type NavItem struct {
     URL    string
     Active bool // current page, for highlighting
 }
+
+// action/webui/nav.go
+// NavSection identifies which nav item is active: NavMoney, NavProgress, NavPlan,
+// NavWorkouts, NavAchievements, NavIdeas, NavDocs, NavLearning. No NavDesignSystem:
+// the design-system page is not in the nav and passes no active section.
+type NavSection string
+
+// BuildNav returns the section items in nav order (Plan, Workouts, Progress,
+// Achievements, Money, Ideas, Docs, Learning), active one marked.
+// Design System is not in the nav at all, it is reached only by its direct link.
+func BuildNav(active NavSection) []NavItem
 
 // PageData is the top-level data passed to the shell template.
 type PageData struct {
@@ -346,7 +364,26 @@ action/webui/templates/
     action_bar.html                {{define "components/action_bar"}}  — row of compact link / POST-form buttons
   pages/
     design_system.html             {{define "pages/design_system"}}   — demo page's own composition
+    offline.html                   {{define "pages/offline"}}         — standalone page without the shell (see GET /web/offline)
+
+action/webui/static/              served as-is from /web/static/
+  pico-2.1.1.min.css               pinned Pico CSS copy, version in the file name
+  icons/
+    icon.svg                       source drawing the PNGs are exported from
+    icon-192.png                   manifest icon
+    icon-512.png                   manifest icon
+    icon-maskable-512.png          manifest icon, purpose "maskable" (safe padding for round masks)
+    apple-touch-icon.png           180×180, iOS home screen
+
+action/webui/pwa/
+  sw.js                            text/template — service worker, cache name and cached URLs filled in by the server
 ```
+
+The manifest has no file: it is a Go struct in `action/webui/pwa.go`, marshalled to JSON.
+
+Icons are a simple drawing: a white bold letter «P» centered on a square of the dark theme color (`#13171f`). The PNGs are exported from the SVG source `static/icons/icon.svg`, kept beside them. In the maskable icon the letter is drawn smaller and fits inside the central 80% safe zone, so a round or squircle mask doesn't cut it.
+
+`static/` and `pwa/` are embedded at compile time the same way as the templates.
 
 A page's `.html` file (e.g. `pages/design_system.html`) never calls a component template directly — the Go handler renders each component to a `template.HTML` fragment first (via `RenderTable`, `RenderStatTiles`, ...), then the page template just places those fragments into `<section>`s declaratively. This keeps every `.html` file focused on markup/layout only, and keeps the small data-shaping (e.g. splitting `LineChartData.Points` into parallel label/value slices) in Go where it belongs.
 
@@ -354,7 +391,7 @@ A page's `.html` file (e.g. `pages/design_system.html`) never calls a component 
 
 ### GET /web/design-system
 The one real route this package owns. Renders a single page built entirely from fixture data, exercising every component in this design system so the whole visual language can be reviewed in a browser before any real dashboard is wired up:
-- Page shell with populated nav (multiple items, one marked active)
+- Page shell with populated nav (no item marked active, the page itself is not in the nav)
 - A stat tile row (mix of plain and emphasized tiles)
 - A table (with at least one clickable/drill-down row)
 - A line chart with sample time-series data (styled to preview both a Workouts-style "weight over time" and a Progress-style "value over time" use)
@@ -371,11 +408,40 @@ Behind `WebMiddleware` (see `auth-spec.md`'s "Authorization for web dashboards" 
 
 The handler itself only builds fixture data and calls the render functions below; the actual page layout lives in `templates/pages/design_system.html` (see Template File Layout). Future dashboard handlers (Money, Progress, Workouts) follow the same shape: build data, call `RenderTable`/`RenderStatTiles`/etc. for each fragment, put the fragments into their own `PageData`/content template — never assembling HTML by hand in Go.
 
+### GET /, GET /web, GET /web/
+Redirect `302` to `/web/plan`, the same page the installed app opens on (was `/web/design-system`).
+
+### GET /web/static/*filepath
+Public. Serves the embedded `static/` files (Pico CSS, icons) with their content type. Pico's file name carries its version, so it is sent with a long cache (`Cache-Control: public, max-age=31536000, immutable`); icons get `max-age=86400`. Unknown path → 404.
+
+### GET /manifest.webmanifest
+Public. The web app manifest, `Content-Type: application/manifest+json`: name and short name, `start_url`, `scope: "/"`, `display: "standalone"`, theme and background color, and the icons from `/web/static/icons/`.
+
+### GET /sw.js
+Public. The service worker script, `Content-Type: text/javascript`, `Cache-Control: no-cache` so the browser checks for a new version on every visit. Served from the root path so that the worker controls every page. The cache name in the script is built from a hash of the cached files (offline page, Pico, icons), so changing any of them changes the script; the browser then installs the new worker, which deletes the old cache. No version to bump by hand. What the worker does:
+- on install: caches `/web/offline`, the Pico file and the icons;
+- on activate: deletes every cache with another name and takes control of open pages;
+- page navigation (GET): goes to the network; when the request fails, answers with the cached offline page;
+- GET of a cached file: answers from the cache;
+- every other request, POST included, is not intercepted.
+
+### GET /web/offline
+Public. The page shown when there is no network. Its own template without the shell, because the shell loads Chart.js from the CDN. It links only the self-hosted Pico CSS. It says there is no connection and has a "Try again" link to the current address (`href=""`), which reloads the page the user tried to open. No user data, no nav.
+
 ### Render functions
 Everything else is a Go function, not a route — called from other subdomains' handlers to build their pages:
 
 ### `webui.RenderPage(w io.Writer, data PageData) error`
 Executes the shared shell template (head/nav/footer + design tokens, light/dark via `prefers-color-scheme`) with `data.Content` dropped into the content slot. When `data.UserName` is set, the header also renders it as a `<details class="dropdown">` menu (Pico CSS's built-in disclosure pattern, no custom JS) containing two items: a "Profile" link to `GET /web/profile` (see `profile-spec.md`) and a "Logout" link to `GET /web/logout` (see `auth-spec.md`). Used by every `/web/*` handler, including the demo page above.
+
+**Navigation.** Eight section links don't fit in one row on a phone, so the header has two layouts, switched by a CSS media query at Pico's `1024px` breakpoint (at `768px` the row of links leaves no room for the title). The shell renders both, and CSS hides the one that doesn't apply. No JS.
+- **Wide (≥ 1024px):** page title on the left; on the right the section links in one row, then the user menu (Profile, Logout) as before.
+- **Narrow (< 1024px):** page title on the left; on the right a single `<details class="dropdown">` with the summary «Menu» that lists the section links, then a divider, then Profile and Logout. Without a logged-in user (`UserName` empty) there is no user menu on a wide screen and no divider, Profile or Logout in «Menu».
+- Design System is in neither layout: it is a developer page, reached only by its direct link `/web/design-system`. The title is cut with an ellipsis if it is too long, so the menu always stays on screen.
+- In both layouts the active section has `aria-current="page"`, highlighted as before; on a narrow screen it is highlighted inside the dropdown.
+- Order puts the daily pages first: Plan, Workouts, Progress, Achievements, Money, Ideas, Docs, Learning.
+
+The shell's `<head>` links the self-hosted Pico CSS (`/web/static/pico-2.1.1.min.css`) and the manifest (`<link rel="manifest" href="/manifest.webmanifest">`), sets `theme-color` (one `<meta>` per color scheme, by `media="(prefers-color-scheme: …)"`), the `apple-touch-icon` link and `apple-mobile-web-app-capable`, and registers the service worker with an inline script (`navigator.serviceWorker.register("/sw.js")`, only when the browser supports it).
 
 When `data.Content` contains a diagram block (`<pre class="mermaid">`, see `RenderMarkdown`), the shell also loads Mermaid from the CDN (`mermaid@11`) and starts it with an inline script: `securityLevel: "strict"`, theme `dark` or `default` by `prefers-color-scheme`, diagrams drawn once the page has loaded. Mermaid replaces each block with an SVG in the browser, which changes the height of the page after the browser has already scrolled to the URL's anchor; so when the URL has an anchor, the script scrolls to its element again after the diagrams are drawn. A diagram with a syntax error shows Mermaid's own error block in its place. A page with no diagram block loads neither the script nor the init.
 
@@ -424,16 +490,29 @@ Dev-only command, not deployed. Reuses (or creates) the `personal-webui-preview`
 
 No E2E test: it's a developer tool, not an HTTP handler; the pages it serves are already covered by the existing `tests/*_web_test.go` suites on the same repository.
 
+## Configuration
+
+- Pico CSS version: `2.1.1`, embedded as `static/pico-2.1.1.min.css`
+- Manifest `name`: `Personal`, `short_name`: `Personal`
+- Manifest `start_url`: `/web/plan`, the plan screen from `planning-spec.md`
+- Theme color: light `#ffffff`, dark `#13171f` (Pico's background colors); the manifest's `theme_color` and `background_color` use the light one
+
 ## E2E Tests
 
 In `tests/webui_design_system_test.go`:
 
-- `TestDesignSystem_*`: renders OK; loads pico CSS from CDN; loads chart JS from CDN; supports light and dark via media query; nav has active item; shows stat tiles plain and emphasized; shows table with drill down link; shows line charts; shows bar chart; shows combo chart; shows dual axis chart; charts have unique canvas ids; shows drill down detail view; shows action bar with link and POST-form buttons carrying `title` and `aria-label`; shows the markdown sample with the `mermaid` block as `<pre class="mermaid">` and the regular code block as `<pre><code>`; loads mermaid and svg-pan-zoom JS from CDN with the init script; escapes fixture text containing markup
+- `TestDesignSystem_*`: renders OK; loads pico CSS from `/web/static/`; loads chart JS from CDN; supports light and dark via media query; nav has no active item and no Design System link; shows stat tiles plain and emphasized; shows table with drill down link; shows line charts; shows bar chart; shows combo chart; shows dual axis chart; charts have unique canvas ids; shows drill down detail view; shows action bar with link and POST-form buttons carrying `title` and `aria-label`; shows the markdown sample with the `mermaid` block as `<pre class="mermaid">` and the regular code block as `<pre><code>`; loads mermaid and svg-pan-zoom JS from CDN with the init script; escapes fixture text containing markup
 
 In `tests/webui_user_menu_test.go`:
 
 - `TestRenderPage_*`: user name set, shows dropdown with profile and logout links; user name empty, hides dropdown; user name containing markup, is escaped
 - `TestDesignSystem_*`: shows logged in user dropdown
+
+In `tests/webui_nav_test.go`:
+
+- `TestRenderPage_Nav*`: wide row lists the sections in order; user menu has Profile, Logout; narrow «Menu» dropdown lists the same sections, a divider, Profile, Logout; no Design System link in either layout; active section has `aria-current="page"` in both layouts; without a user name there is no user menu and «Menu» has only the sections; the media query that switches the layouts is present
+- `TestBuildNav`: returns the sections in order, no Design System, the given section active
+- `TestRootRedirect`: `/`, `/web` and `/web/` redirect `302` to `/web/plan`
 
 In `tests/webui_markdown_test.go`:
 
@@ -441,7 +520,19 @@ In `tests/webui_markdown_test.go`:
 - `TestRenderMarkdown_*`: renders headings, lists and links; `mermaid` block becomes `<pre class="mermaid">` with the source HTML-escaped; block of another language and block with no language stay `<pre><code>`; safe mode drops raw HTML and unsafe links, also next to a diagram; not safe mode keeps raw HTML; headings have no ids
 - `TestRenderMarkdownWithHeadings_*`: every heading is rendered with the id `{idPrefix}h{n}` and returned with its level, plain text and id in source order; inline markup in a heading is left out of the text; an id written in the source is replaced; a `#` line inside a code block is not a heading; a source with no headings returns none; the HTML besides the ids equals `RenderMarkdown`'s, in safe and not safe mode
 
+In `tests/webui_pwa_test.go`:
+
+- `TestPWAManifest_*`: served without a session as `application/manifest+json`; valid JSON with `display: standalone`, `start_url`, `scope: "/"` and icons whose URLs return 200
+- `TestServiceWorker_*`: served without a session from `/sw.js` as `text/javascript` with `Cache-Control: no-cache`; lists the offline page, the Pico file and the icons to cache; cache name is stable between requests and changes when a cached file changes
+- `TestOfflinePage_*`: served without a session; links only `/web/static/` CSS, no CDN; has the "Try again" link; no nav or user name
+- `TestStatic_*`: Pico CSS and an icon served without a session with their content type and cache header; unknown path → 404
+- `TestRenderPage_PWA*`: shell links the manifest, the self-hosted Pico CSS, `apple-touch-icon` and `theme-color`, and registers `/sw.js`; no Pico link to the CDN
+
+The service worker's behaviour in the browser (offline page with the network off, old cache deleted after an update) can't be run from Go tests and is checked by hand on a phone: install, turn on airplane mode, open a page.
+
 ## Changelog
+
+- **29-11-26** — header navigation fits a phone: one «Menu» dropdown below 1024px, sections reordered with Plan first, Design System removed from the nav (direct link only), `/` redirects to `/web/plan` (Go Code Structure, HTTP Handlers, E2E Tests); installable PWA: manifest, service worker with an offline page, icons; Pico CSS is self-hosted from `/web/static/` instead of the CDN; the app opens on the plan screen `/web/plan` (Overview, C4 Context Diagram, Template File Layout, HTTP Handlers, Configuration, E2E Tests)
 
 - **21-11-26** — user menu gets a "Profile" link to `/web/profile` (HTTP Handlers, E2E Tests)
 - **02-11-26** — «Learning» nav item and the `action/learning` handlers as a consumer (C4 Context Diagram)

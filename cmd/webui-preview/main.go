@@ -66,7 +66,7 @@ func main() {
 
 	web.Register(router, repo, nil, false)
 
-	log.Printf("webui preview running at http://localhost:%s/web/design-system", port)
+	log.Printf("webui preview running at http://localhost:%s/web/plan", port)
 	if err := router.Run(":" + port); err != nil {
 		log.Fatal(err)
 	}

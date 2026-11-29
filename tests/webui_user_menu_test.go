@@ -46,8 +46,8 @@ func TestRenderPage_UserNameEmpty_HidesDropdown(t *testing.T) {
 	require.NoError(t, err)
 
 	body := buf.String()
-	assert.NotContains(t, body, `<details class="dropdown">`,
-		"no logged-in user means no user menu")
+	assert.NotContains(t, body, `<summary>alice</summary>`)
+	assert.NotContains(t, body, `href="/web/profile"`, "no logged-in user means no user menu")
 	assert.NotContains(t, body, `href="/web/logout"`)
 }
 

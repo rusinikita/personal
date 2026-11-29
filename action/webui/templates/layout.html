@@ -5,7 +5,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{.Title}}</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+<link rel="stylesheet" href="{{.PicoURL}}">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/web/static/icons/apple-touch-icon.png">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="{{.ThemeLight}}">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="{{.ThemeDark}}">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Personal">
+<script>
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
+</script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 {{if .Mermaid}}<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.2/dist/svg-pan-zoom.min.js"></script>
@@ -63,6 +73,17 @@ window.addEventListener("load", function () {
   }
 }
 nav a[aria-current="page"] { color: var(--webui-accent); font-weight: 700; }
+/* Two nav layouts, the media query shows one: a row of links on wide screens,
+   one "Menu" dropdown on narrow ones. The title shrinks with an ellipsis. */
+.webui-nav-title { min-width: 0; flex: 1 1 auto; }
+.webui-nav-title li { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.webui-nav-wide, .webui-nav-narrow { flex: 0 0 auto; }
+.webui-nav-narrow { display: none; }
+.webui-nav-narrow hr { margin: 0.25rem 0; }
+@media (max-width: 1023.98px) {
+  .webui-nav-wide { display: none; }
+  .webui-nav-narrow { display: flex; }
+}
 .webui-stats { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
 .webui-stat-tile { flex: 1 1 10rem; margin: 0; }
 .webui-stat-tile.emphasis { background: var(--webui-stat-emphasis-bg); border: 1px solid var(--webui-accent); }
@@ -101,8 +122,8 @@ pre.mermaid { background: none; text-align: center; }
 <body>
 <header class="container">
 <nav>
-<ul><li><strong>{{.Title}}</strong></li></ul>
-<ul>
+<ul class="webui-nav-title"><li><strong>{{.Title}}</strong></li></ul>
+<ul class="webui-nav-wide">
 {{range .Nav}}<li><a href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a></li>
 {{end}}
 {{if .UserName}}<li>
@@ -115,6 +136,21 @@ pre.mermaid { background: none; text-align: center; }
 </details>
 </li>{{end}}
 </ul>
+{{if or .Nav .UserName}}<ul class="webui-nav-narrow">
+<li>
+<details class="dropdown">
+<summary>Menu</summary>
+<ul dir="rtl">
+{{range .Nav}}<li><a href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a></li>
+{{end}}
+{{if .UserName}}<li><hr></li>
+<li><a href="/web/profile">Profile</a></li>
+<li><a href="/web/logout">Logout</a></li>
+{{end}}
+</ul>
+</details>
+</li>
+</ul>{{end}}
 </nav>
 </header>
 <main class="container">

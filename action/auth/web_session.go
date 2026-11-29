@@ -167,13 +167,13 @@ func WebLoginHandler(c *gin.Context) {
 }
 
 // safeRedirectTarget only allows same-site relative paths, guarding against
-// open redirects. Anything else falls back to /web/design-system, which
-// doubles as the site's landing page (there is no separate nav home page).
+// open redirects. Anything else falls back to /web/plan, the site's landing
+// page (the same page / redirects to and the installed app opens on).
 func safeRedirectTarget(target string) string {
 	if strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "//") {
 		return target
 	}
-	return "/web/design-system"
+	return "/web/plan"
 }
 
 // WebLogoutHandler clears the session cookie and redirects to the login

@@ -272,8 +272,8 @@ func (s *IntegrationTestSuite) TestWebLogin_POST_OpenRedirectGuard_RejectsAbsolu
 	r.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusFound, w.Code)
-	assert.Equal(t, "/web/design-system", w.Header().Get("Location"),
-		"an unsafe redirect target must fall back to /web/design-system, not be honored")
+	assert.Equal(t, "/web/plan", w.Header().Get("Location"),
+		"an unsafe redirect target must fall back to /web/plan, not be honored")
 }
 
 func (s *IntegrationTestSuite) TestWebLogin_POST_OpenRedirectGuard_RejectsProtocolRelativeURL() {
@@ -292,10 +292,10 @@ func (s *IntegrationTestSuite) TestWebLogin_POST_OpenRedirectGuard_RejectsProtoc
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	assert.Equal(t, "/web/design-system", w.Header().Get("Location"))
+	assert.Equal(t, "/web/plan", w.Header().Get("Location"))
 }
 
-func (s *IntegrationTestSuite) TestWebLogin_POST_NoRedirectParam_FallsBackToDesignSystem() {
+func (s *IntegrationTestSuite) TestWebLogin_POST_NoRedirectParam_FallsBackToPlan() {
 	t := s.T()
 	s.setupWebSessionAuth(s.UserID())
 	r := s.webSessionRouter()
@@ -311,7 +311,7 @@ func (s *IntegrationTestSuite) TestWebLogin_POST_NoRedirectParam_FallsBackToDesi
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	assert.Equal(t, "/web/design-system", w.Header().Get("Location"))
+	assert.Equal(t, "/web/plan", w.Header().Get("Location"))
 }
 
 // --- WebMiddleware ----------------------------------------------------------

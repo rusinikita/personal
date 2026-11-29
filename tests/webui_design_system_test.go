@@ -33,7 +33,7 @@ func (s *IntegrationTestSuite) TestDesignSystem_RendersOK() {
 	assert.Contains(s.T(), w.Body.String(), "<!DOCTYPE html>")
 }
 
-func (s *IntegrationTestSuite) TestDesignSystem_LoadsPicoCSSFromCDN() {
+func (s *IntegrationTestSuite) TestDesignSystem_LoadsPicoCSSFromStatic() {
 	r := s.designSystemRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/web/design-system", nil)
@@ -41,8 +41,9 @@ func (s *IntegrationTestSuite) TestDesignSystem_LoadsPicoCSSFromCDN() {
 	r.ServeHTTP(w, req)
 
 	body := w.Body.String()
-	assert.Contains(s.T(), body, "picocss", "shell must link Pico CSS from the CDN")
-	assert.Contains(s.T(), body, "<link", "Pico CSS must be a <link> stylesheet, not inlined")
+	assert.Contains(s.T(), body, `<link rel="stylesheet" href="/web/static/pico-2.1.1.min.css">`,
+		"shell must link the self-hosted Pico CSS")
+	assert.NotContains(s.T(), body, "picocss", "Pico CSS must not be loaded from the CDN")
 }
 
 func (s *IntegrationTestSuite) TestDesignSystem_LoadsChartJSFromCDN() {
@@ -68,7 +69,7 @@ func (s *IntegrationTestSuite) TestDesignSystem_SupportsLightAndDarkViaMediaQuer
 		"design tokens must redefine themselves for dark mode instead of using a toggle")
 }
 
-func (s *IntegrationTestSuite) TestDesignSystem_NavHasActiveItem() {
+func (s *IntegrationTestSuite) TestDesignSystem_NavHasNoActiveItemAndNoDesignSystemLink() {
 	r := s.designSystemRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/web/design-system", nil)
@@ -76,8 +77,11 @@ func (s *IntegrationTestSuite) TestDesignSystem_NavHasActiveItem() {
 	r.ServeHTTP(w, req)
 
 	body := w.Body.String()
-	assert.Contains(s.T(), body, `aria-current="page"`,
-		"the current nav item must be marked active")
+	header := body[strings.Index(body, "<header class=\"container\">"):strings.Index(body, "</header>")]
+	assert.NotContains(s.T(), header, `aria-current="page"`,
+		"the design-system page is not in the nav, so no item is active")
+	assert.NotContains(s.T(), header, "/web/design-system",
+		"the design-system page is reached only by its direct link")
 }
 
 func (s *IntegrationTestSuite) TestDesignSystem_ShowsStatTilesPlainAndEmphasized() {
