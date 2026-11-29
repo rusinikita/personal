@@ -167,6 +167,13 @@ func WriteMigrations(w io.Writer) error {
 }
 
 func (r *repository) TruncateUserData(ctx context.Context, userID int64) error {
+	// plan_blocks reference activities, steps, ideas and activity_progress.
+	for _, table := range []string{"plan_blocks", "plans"} {
+		if _, err := r.db.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
+	}
+
 	// achievements.exercise_id/activity_id/step_id are real FKs into exercises/activities/steps —
 	// deleted first so those tables' own deletes below don't hit a
 	// foreign-key violation.
@@ -2647,6 +2654,9 @@ func (r *repository) ListAchievements(ctx context.Context, filter domain.Achieve
 	}
 	if len(filter.Types) > 0 {
 		q = q.Where(squirrel.Eq{"achievement_type": filter.Types})
+	}
+	if len(filter.ActivityIDs) > 0 {
+		q = q.Where(squirrel.Eq{"activity_id": filter.ActivityIDs})
 	}
 	q = q.OrderBy("starts_at")
 

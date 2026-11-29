@@ -109,8 +109,9 @@ func IdeasWebHandler(c *gin.Context) {
 }
 
 // CreateIdeaWebHandler handles POST /web/ideas: creates an idea in inbox,
-// then 303 back to GET /web/ideas; an empty body re-renders the page with
-// an inline error.
+// then 303 to the form's return_to (a /web/ path, e.g. the plan page's idea
+// form) or back to GET /web/ideas; an empty body re-renders the page with an
+// inline error.
 func CreateIdeaWebHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	db := gateways.DBFromContext(ctx)
@@ -125,7 +126,7 @@ func CreateIdeaWebHandler(c *gin.Context) {
 		return
 	}
 
-	c.Redirect(http.StatusSeeOther, "/web/ideas")
+	c.Redirect(http.StatusSeeOther, webui.ReturnTo(c.PostForm("return_to"), "/web/ideas"))
 }
 
 func renderIdeasPage(c *gin.Context, form captureFormData) {

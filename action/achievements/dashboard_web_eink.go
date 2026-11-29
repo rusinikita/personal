@@ -133,7 +133,7 @@ func EinkDashboardWebHandler(c *gin.Context) {
 	userID := webui.CurrentUserID(c)
 	now := time.Now().UTC()
 
-	tiles, err := BuildAchievementTiles(ctx, db, userID, now, nil)
+	tiles, err := BuildAchievementTiles(ctx, db, userID, now, nil, nil)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load achievements: %v", err)
 		return

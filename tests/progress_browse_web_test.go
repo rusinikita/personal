@@ -646,3 +646,36 @@ func (s *IntegrationTestSuite) TestBrowseCreatePoint_AcceptsBackdatedProgressAt(
 	require.Len(s.T(), points, 1)
 	assert.Equal(s.T(), "2026-01-02 15:04", points[0].ProgressAt.Format("2006-01-02 15:04"))
 }
+
+func (s *IntegrationTestSuite) TestBrowseCreatePointWeb_ReturnTo() {
+	ctx := s.Context()
+	userID := gateways.UserIDFromContext(ctx)
+	activityID := s.createActivity(ctx, "Diary", domain.ProgressTypeHabitProgress, time.Now().AddDate(0, 0, -5))
+	r := s.browseRouter(ctx)
+
+	cases := []struct {
+		name     string
+		returnTo string
+		location string
+	}{
+		{"a /web/ path", "/web/plan", "/web/plan"},
+		{"another host", "https://example.com", fmt.Sprintf("/web/progress/browse/%d", activityID)},
+		{"a protocol-relative URL", "//example.com", fmt.Sprintf("/web/progress/browse/%d", activityID)},
+	}
+	for i, tc := range cases {
+		s.Run(tc.name, func() {
+			form := url.Values{"value": {"1"}, "note": {tc.name}, "return_to": {tc.returnTo}}
+			req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/web/progress/browse/%d/points", activityID), strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			assert.Equal(s.T(), http.StatusFound, w.Code)
+			assert.Equal(s.T(), tc.location, w.Header().Get("Location"))
+			points, err := s.Repo().ListProgress(ctx, domain.ProgressFilter{UserID: userID, ActivityID: activityID})
+			require.NoError(s.T(), err)
+			require.Len(s.T(), points, i+1)
+			assert.Equal(s.T(), tc.name, points[0].Note)
+		})
+	}
+}

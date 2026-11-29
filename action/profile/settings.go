@@ -17,9 +17,10 @@ import (
 type SettingKind string
 
 const (
-	SettingInt        SettingKind = "int"        // integer in [Min, Max]
-	SettingDoc        SettingKind = "doc"        // id of the user's own document, 0 = none
-	SettingActivities SettingKind = "activities" // list of ids of the user's own active activities, default empty
+	SettingInt         SettingKind = "int"        // integer in [Min, Max]
+	SettingDoc         SettingKind = "doc"        // id of the user's own document, 0 = none
+	SettingOneActivity SettingKind = "activity"   // id of one of the user's own activities, 0 = none
+	SettingActivities  SettingKind = "activities" // list of ids of the user's own active activities, default empty
 )
 
 // Setting is one known settings key with its kind, default and range.
@@ -39,9 +40,10 @@ var Settings = []Setting{
 	{Key: "max_active_activities_per_progress_type", Kind: SettingInt, Description: "Max active activities per progress_type", Default: 3, Min: 1, Max: 50},
 	{Key: "max_achievements", Kind: SettingInt, Description: "Max achievements", Default: 6, Min: 1, Max: 50},
 	{Key: "limit_exempt_activity_ids", Kind: SettingActivities, Description: "Active activities outside the WIP limits"},
+	{Key: "diary_activity_id", Kind: SettingOneActivity, Description: "Activity the plan page's diary form logs to (0 = no diary form)"},
 }
 
-// settingEdit is one requested change: Int for int and doc settings, IDs for
+// settingEdit is one requested change: Int for int, doc and activity settings, IDs for
 // activities settings.
 type settingEdit struct {
 	Int int64
@@ -56,12 +58,13 @@ type SettingActivity struct {
 
 // SettingValue is a setting as shown to the user: effective value and default.
 type SettingValue struct {
-	Key         string            `json:"key" jsonschema:"Setting key"`
-	Description string            `json:"description" jsonschema:"What the setting controls"`
-	Value       int64             `json:"value" jsonschema:"Effective value"`
-	Default     int64             `json:"default" jsonschema:"Default value"`
-	DocTitle    string            `json:"doc_title,omitempty" jsonschema:"For a document setting: title of the referenced document"`
-	Activities  []SettingActivity `json:"activities,omitempty" jsonschema:"For an activities setting: the listed activities (value and default unused)"`
+	Key          string            `json:"key" jsonschema:"Setting key"`
+	Description  string            `json:"description" jsonschema:"What the setting controls"`
+	Value        int64             `json:"value" jsonschema:"Effective value"`
+	Default      int64             `json:"default" jsonschema:"Default value"`
+	DocTitle     string            `json:"doc_title,omitempty" jsonschema:"For a document setting: title of the referenced document"`
+	ActivityName string            `json:"activity_name,omitempty" jsonschema:"For an activity setting: name of the referenced activity"`
+	Activities   []SettingActivity `json:"activities,omitempty" jsonschema:"For an activities setting: the listed activities (value and default unused)"`
 }
 
 // ProfileResult is the profile as returned by get_profile and edit_profile.
@@ -99,8 +102,9 @@ func loadUser(ctx context.Context, db gateways.DB, userID int64) (*domain.User, 
 	return user, nil
 }
 
-// buildProfile resolves every known setting to its effective value; a doc
-// setting that no longer points to the user's own document reads as 0.
+// buildProfile resolves every known setting to its effective value; a doc or
+// activity setting that no longer points to the user's own document or
+// activity reads as 0.
 func buildProfile(ctx context.Context, db gateways.DB, user *domain.User) (*ProfileResult, error) {
 	result := &ProfileResult{Name: user.Name, Settings: make([]SettingValue, 0, len(Settings))}
 	for _, s := range Settings {
@@ -126,12 +130,23 @@ func buildProfile(ctx context.Context, db gateways.DB, user *domain.User) (*Prof
 				sv.DocTitle = doc.Title
 			}
 		}
+		if s.Kind == SettingOneActivity && value != 0 {
+			activity, err := db.GetActivity(ctx, value, user.ID)
+			if err != nil {
+				return nil, fmt.Errorf("database error: %w", err)
+			}
+			if activity == nil {
+				sv.Value = 0
+			} else {
+				sv.ActivityName = activity.Name
+			}
+		}
 		result.Settings = append(result.Settings, sv)
 	}
 	return result, nil
 }
 
-// storedInt is the effective value of an int or doc setting: the stored one,
+// storedInt is the effective value of an int, doc or activity setting: the stored one,
 // or the default when absent or unreadable.
 func storedInt(user *domain.User, s Setting) int64 {
 	value := s.Default
@@ -261,6 +276,20 @@ func validateSetting(ctx context.Context, db gateways.DB, userID int64, key stri
 		if value < s.Min || value > s.Max {
 			return fmt.Errorf("%s must be between %d and %d", key, s.Min, s.Max)
 		}
+	case SettingOneActivity:
+		if value < 0 {
+			return fmt.Errorf("%s must be an activity id or 0", key)
+		}
+		if value == 0 {
+			return nil
+		}
+		activity, err := db.GetActivity(ctx, value, userID)
+		if err != nil {
+			return fmt.Errorf("database error: %w", err)
+		}
+		if activity == nil {
+			return fmt.Errorf("%s: activity %d not found", key, value)
+		}
 	case SettingDoc:
 		if value < 0 {
 			return fmt.Errorf("%s must be a document id or 0", key)
@@ -292,7 +321,7 @@ func uniqueIDs(ids []int64) []int64 {
 }
 
 // editsFromJSON turns edit_profile's key → JSON value map into setting edits:
-// a number for int and doc settings, an array of ids for activities settings.
+// a number for int, doc and activity settings, an array of ids for activities settings.
 func editsFromJSON(settings map[string]any) (map[string]settingEdit, error) {
 	edits := make(map[string]settingEdit, len(settings))
 	for key, value := range settings {
@@ -315,4 +344,29 @@ func editsFromJSON(settings map[string]any) (map[string]settingEdit, error) {
 		edits[key] = edit
 	}
 	return edits, nil
+}
+
+// DiaryActivityID is the activity the plan page's diary form logs to: the
+// diary_activity_id setting, or 0 when unset or no longer the user's activity.
+func DiaryActivityID(ctx context.Context, db gateways.DB, userID int64) (int64, error) {
+	user, err := db.GetUser(ctx, domain.UserFilter{ID: userID})
+	if err != nil {
+		return 0, fmt.Errorf("database error: %w", err)
+	}
+	if user == nil {
+		return 0, nil
+	}
+	s, _ := findSetting("diary_activity_id")
+	id := storedInt(user, s)
+	if id == 0 {
+		return 0, nil
+	}
+	activity, err := db.GetActivity(ctx, id, userID)
+	if err != nil {
+		return 0, fmt.Errorf("database error: %w", err)
+	}
+	if activity == nil {
+		return 0, nil
+	}
+	return id, nil
 }

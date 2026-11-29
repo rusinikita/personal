@@ -391,3 +391,32 @@ func (s *IntegrationTestSuite) TestIdeasDropWeb() {
 		assert.Equal(s.T(), domain.IdeaStatusInbox, other.Status)
 	})
 }
+
+func (s *IntegrationTestSuite) TestIdeasWeb_ReturnTo() {
+	ctx := s.Context()
+	userID := gateways.UserIDFromContext(ctx)
+	r := s.ideasRouter(ctx)
+
+	cases := []struct {
+		name     string
+		returnTo string
+		location string
+	}{
+		{"a /web/ path", "/web/plan", "/web/plan"},
+		{"another host", "https://example.com", "/web/ideas"},
+		{"a protocol-relative URL", "//example.com", "/web/ideas"},
+		{"a path outside /web/", "/app/mcp", "/web/ideas"},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			body := "idea for " + tc.name
+			w := s.postIdeaForm(r, "/web/ideas", url.Values{"body": {body}, "return_to": {tc.returnTo}})
+
+			assert.Equal(s.T(), http.StatusSeeOther, w.Code)
+			assert.Equal(s.T(), tc.location, w.Header().Get("Location"))
+			found, err := s.Repo().SearchIdeas(ctx, domain.IdeaSearchFilter{UserID: userID, Query: body})
+			require.NoError(s.T(), err)
+			assert.Len(s.T(), found, 1)
+		})
+	}
+}

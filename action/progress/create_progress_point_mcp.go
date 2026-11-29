@@ -84,7 +84,7 @@ func CreateProgressPoint(ctx context.Context, _ *mcp.CallToolRequest, input Crea
 		}
 	}
 
-	point, err := createProgressPoint(ctx, db, userID, input.ActivityID, input.Value, input.Note, input.HoursLeft, progressAt, input.ExecutedStepID)
+	point, err := CreatePoint(ctx, db, userID, input.ActivityID, input.Value, input.Note, input.HoursLeft, progressAt, input.ExecutedStepID)
 	if err != nil {
 		return nil, CreateProgressPointOutput{}, err
 	}
@@ -103,14 +103,15 @@ func CreateProgressPoint(ctx context.Context, _ *mcp.CallToolRequest, input Crea
 	return nil, output, nil
 }
 
-// createProgressPoint validates and writes one activity_progress row —
-// shared by the create_progress_point MCP tool above and the "log a point"
-// web form on /web/progress/browse/{id} (browse_web.go), so the two entry
+// CreatePoint validates and writes one activity_progress row —
+// shared by the create_progress_point MCP tool above, the "log a point"
+// web form on /web/progress/browse/{id} (browse_web.go) and marking a plan
+// block done (action/planning), so the entry
 // points can't drift out of sync on value-range/ownership/executed-step
 // rules. A zero progressAt defaults to now, same as the MCP tool's empty
 // progress_at. A non-nil executedStepID must be an active repeatable step of
 // the same activity — checked before anything is written.
-func createProgressPoint(ctx context.Context, db gateways.DB, userID, activityID int64, value int, note string, hoursLeft *float64, progressAt time.Time, executedStepID *int64) (*domain.ActivityPoint, error) {
+func CreatePoint(ctx context.Context, db gateways.DB, userID, activityID int64, value int, note string, hoursLeft *float64, progressAt time.Time, executedStepID *int64) (*domain.ActivityPoint, error) {
 	if value < -2 || value > 2 {
 		return nil, fmt.Errorf("value must be between -2 and +2")
 	}

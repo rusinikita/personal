@@ -66,7 +66,7 @@ func PersonalRecordsWebHandler(c *gin.Context) {
 	}
 	userID := webui.CurrentUserID(c)
 
-	achievementTiles, err := achievements.BuildAchievementTiles(ctx, db, userID, time.Now().UTC(), workoutAchievementTypes)
+	achievementTiles, err := achievements.BuildAchievementTiles(ctx, db, userID, time.Now().UTC(), workoutAchievementTypes, nil)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load achievements: %v", err)
 		return

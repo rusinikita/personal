@@ -166,3 +166,39 @@ func (s *IntegrationTestSuite) TestEditProfile() {
 		})
 	}
 }
+
+func (s *IntegrationTestSuite) TestEditProfile_DiaryActivity() {
+	ctx := s.Context()
+	s.createProfileUser(ctx)
+	diary := s.createActivity(ctx, "Дневник и заметки", domain.ProgressTypeHabitProgress, time.Now().AddDate(0, 0, -5))
+
+	s.Run("set shows the activity name", func() {
+		_, out, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{"diary_activity_id": diary}})
+		s.Require().NoError(err)
+		sv := settingByKey(s.T(), out.Profile, "diary_activity_id")
+		s.Equal(diary, sv.Value)
+		s.Equal("Дневник и заметки", sv.ActivityName)
+		s.JSONEq(fmt.Sprintf("%d", diary), string(s.storedSettings(ctx)["diary_activity_id"]))
+
+		id, err := profile.DiaryActivityID(ctx, s.Repo(), gateways.UserIDFromContext(ctx))
+		s.Require().NoError(err)
+		s.Equal(diary, id)
+	})
+
+	s.Run("another user's or a non-existent activity fails and changes nothing", func() {
+		foreign := s.createActivity(s.otherUserContext(ctx), "Чужая", domain.ProgressTypeHabitProgress, time.Now())
+		for _, id := range []int64{foreign, 999999999} {
+			_, _, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{"diary_activity_id": id}})
+			s.Require().Error(err)
+			s.Contains(err.Error(), "not found")
+		}
+		s.JSONEq(fmt.Sprintf("%d", diary), string(s.storedSettings(ctx)["diary_activity_id"]))
+	})
+
+	s.Run("0 clears it", func() {
+		_, out, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{"diary_activity_id": 0}})
+		s.Require().NoError(err)
+		s.Equal(int64(0), settingByKey(s.T(), out.Profile, "diary_activity_id").Value)
+		s.NotContains(s.storedSettings(ctx), "diary_activity_id")
+	})
+}

@@ -13,6 +13,7 @@ import (
 	"personal/action/ideas"
 	"personal/action/learning"
 	"personal/action/money"
+	"personal/action/planning"
 	"personal/action/profile"
 	"personal/action/progress"
 	"personal/action/telegram"
@@ -119,6 +120,17 @@ func Server(db gateways.DB, tg gateways.Telegram) *mcp.Server {
 	mcp.AddTool(server, &ideas.SearchIdeasMCPDefinition, ideas.SearchIdeas)
 	mcp.AddTool(server, &ideas.UpdateIdeaMCPDefinition, ideas.UpdateIdea)
 	mcp.AddTool(server, &ideas.ResolveIdeaMCPDefinition, ideas.ResolveIdea)
+
+	// Planning
+	mcp.AddTool(server, &planning.CreatePlanMCPDefinition, planning.CreatePlan)
+	mcp.AddTool(server, &planning.GetPlanMCPDefinition, planning.GetPlan)
+	mcp.AddTool(server, &planning.ListPlansMCPDefinition, planning.ListPlans)
+	mcp.AddTool(server, &planning.EditPlanMCPDefinition, planning.EditPlan)
+	mcp.AddTool(server, &planning.AddPlanBlocksMCPDefinition, planning.AddPlanBlocks)
+	mcp.AddTool(server, &planning.EditPlanBlockMCPDefinition, planning.EditPlanBlock)
+	mcp.AddTool(server, &planning.DeletePlanBlockMCPDefinition, planning.DeletePlanBlock)
+	mcp.AddTool(server, &planning.MarkPlanBlockDoneMCPDefinition, planning.MarkPlanBlockDone)
+	mcp.AddTool(server, &planning.DeletePlanMCPDefinition, planning.DeletePlan)
 
 	// Docs
 	mcp.AddTool(server, &docs.ListDocsMCPDefinition, docs.ListDocs)

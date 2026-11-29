@@ -307,7 +307,7 @@ func MoneyDashboardWebHandler(c *gin.Context) {
 		Points:     trendPoints,
 	}
 
-	achievementTiles, err := achievements.BuildAchievementTiles(ctx, db, userID, now, moneyAchievementTypes)
+	achievementTiles, err := achievements.BuildAchievementTiles(ctx, db, userID, now, moneyAchievementTypes, nil)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load achievements: %v", err)
 		return

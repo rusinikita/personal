@@ -6,6 +6,7 @@ type NavSection string
 const (
 	NavMoney        NavSection = "money"
 	NavProgress     NavSection = "progress"
+	NavPlan         NavSection = "plan"
 	NavWorkouts     NavSection = "workouts"
 	NavAchievements NavSection = "achievements"
 	NavIdeas        NavSection = "ideas"
@@ -20,6 +21,7 @@ func BuildNav(active NavSection) []NavItem {
 	return []NavItem{
 		{Label: "Money", URL: "/web/money", Active: active == NavMoney},
 		{Label: "Progress", URL: "/web/progress/browse", Active: active == NavProgress},
+		{Label: "Plan", URL: "/web/plan", Active: active == NavPlan},
 		{Label: "Workouts", URL: "/web/workouts", Active: active == NavWorkouts},
 		{Label: "Achievements", URL: "/web/achievements", Active: active == NavAchievements},
 		{Label: "Ideas", URL: "/web/ideas", Active: active == NavIdeas},

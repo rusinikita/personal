@@ -21,8 +21,9 @@ Inputs:
   - manifest_doc_id: id of one of the user's documents (from list_docs), 0 clears it
   - max_active_activities, max_active_activities_per_progress_type, max_achievements: integer 1–50
   - limit_exempt_activity_ids: array of ids of the user's active activities left out of the WIP limits (service activities); replaces the whole list, [] clears it
+  - diary_activity_id: id of one of the user's activities the plan page's diary form logs to, 0 clears it
 
-An unknown key, a value of the wrong shape or out of range, a document that is not the user's own, or an activity that is not the user's own active activity fails, and nothing is changed.`}
+An unknown key, a value of the wrong shape or out of range, a document or activity (diary_activity_id) that is not the user's own, or an activity that is not the user's own active activity fails, and nothing is changed.`}
 
 type EditProfileInput struct {
 	Settings map[string]any `json:"settings" jsonschema:"Settings to change: key → integer, or array of activity ids for limit_exempt_activity_ids"`

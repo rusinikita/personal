@@ -17,6 +17,7 @@ import (
 	"personal/action/ideas"
 	"personal/action/learning"
 	"personal/action/money"
+	"personal/action/planning"
 	"personal/action/profile"
 	"personal/action/progress"
 	"personal/action/webui"
@@ -96,6 +97,14 @@ func Register(router gin.IRouter, db gateways.DB, fileStorage gateways.FileStora
 	router.GET("/web/achievements/eink", dbMiddleware(db), achievements.EinkDashboardWebHandler)
 	// Pre-rename e-ink URL, kept because the physical display still points at it.
 	router.GET("/web/goals/eink", achievements.LegacyEinkRedirectWebHandler)
+
+	// Plan — the plan of the period: the tablet page with done / skip on the
+	// current block, and the e-ink screenshot page, unauthenticated like
+	// /web/achievements/eink. Creating and editing plans stays MCP-only.
+	router.GET("/web/plan", webAuth, dbMiddleware(db), planning.PlanWebHandler)
+	router.POST("/web/plan/blocks/:id/done", webAuth, dbMiddleware(db), planning.PlanBlockDoneWebHandler)
+	router.POST("/web/plan/blocks/:id/skip", webAuth, dbMiddleware(db), planning.PlanBlockSkipWebHandler)
+	router.GET("/web/plan/eink", dbMiddleware(db), planning.EinkWebHandler)
 
 	// Ideas — quick capture form plus the inbox cards, the spike ideas, a
 	// search over every status, and an edit page with body edit and drop;

@@ -28,12 +28,14 @@ type activityOption struct {
 }
 
 // settingField is one form row: a number input for an int setting, a
-// select of the user's documents for a doc setting, a multi-select of the
-// user's active activities for an activities setting.
+// select of the user's documents for a doc setting, a select of the user's
+// active activities for an activity setting, a multi-select of them for an
+// activities setting.
 type settingField struct {
 	Key          string
 	Description  string
 	IsDoc        bool
+	IsActivity   bool
 	IsActivities bool
 	Value        string
 	Default      int64
@@ -56,6 +58,10 @@ const profileFormSrc = `<p>Logged in as <strong>{{.Name}}</strong></p>
 {{if .IsDoc}}<select id="setting-{{.Key}}" name="{{.Key}}">
 <option value="0"{{if eq .Value "0"}} selected{{end}}>none</option>
 {{range .Docs}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Title}}</option>
+{{end}}</select>
+{{else if .IsActivity}}<select id="setting-{{.Key}}" name="{{.Key}}">
+<option value="0"{{if eq .Value "0"}} selected{{end}}>none</option>
+{{range .Activities}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
 {{end}}</select>
 {{else if .IsActivities}}<select id="setting-{{.Key}}" name="{{.Key}}" multiple>
 {{range .Activities}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
@@ -162,6 +168,7 @@ func renderProfilePage(c *gin.Context, posted map[string][]string, formError str
 			Key:          s.Key,
 			Description:  s.Description,
 			IsDoc:        s.Kind == SettingDoc,
+			IsActivity:   s.Kind == SettingOneActivity,
 			IsActivities: s.Kind == SettingActivities,
 			Value:        strconv.FormatInt(sv.Value, 10),
 			Default:      s.Default,
@@ -184,6 +191,11 @@ func renderProfilePage(c *gin.Context, posted map[string][]string, formError str
 			}
 			for _, a := range activeActivities {
 				field.Activities = append(field.Activities, activityOption{ID: a.ID, Name: a.Name, Selected: selected[strconv.FormatInt(a.ID, 10)]})
+			}
+		}
+		if field.IsActivity {
+			for _, a := range activeActivities {
+				field.Activities = append(field.Activities, activityOption{ID: a.ID, Name: a.Name, Selected: strconv.FormatInt(a.ID, 10) == field.Value})
 			}
 		}
 		if field.IsDoc {

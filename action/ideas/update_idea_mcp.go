@@ -64,26 +64,38 @@ func UpdateIdea(ctx context.Context, _ *mcp.CallToolRequest, input UpdateIdeaInp
 		return nil, UpdateIdeaOutput{}, fmt.Errorf("user_id not available in context")
 	}
 
+	idea, err := ApplyUpdate(ctx, db, userID, input)
+	if err != nil {
+		return nil, UpdateIdeaOutput{}, err
+	}
+
+	return nil, UpdateIdeaOutput{Idea: ideaToResult(*idea)}, nil
+}
+
+// ApplyUpdate validates and applies an update_idea change; shared by
+// update_idea and marking a spike plan block done (action/planning), which
+// appends the block's outcome to the idea.
+func ApplyUpdate(ctx context.Context, db gateways.DB, userID int64, input UpdateIdeaInput) (*domain.Idea, error) {
 	if input.AppendBody == nil && input.Status == nil {
-		return nil, UpdateIdeaOutput{}, fmt.Errorf("at least one of append_body or status is required")
+		return nil, fmt.Errorf("at least one of append_body or status is required")
 	}
 
 	idea, err := db.GetIdea(ctx, input.IdeaID, userID)
 	if err != nil {
-		return nil, UpdateIdeaOutput{}, fmt.Errorf("database error: %w", err)
+		return nil, fmt.Errorf("database error: %w", err)
 	}
 	if idea == nil {
-		return nil, UpdateIdeaOutput{}, fmt.Errorf("idea not found")
+		return nil, fmt.Errorf("idea not found")
 	}
 	if err := checkIdeaOpen(idea); err != nil {
-		return nil, UpdateIdeaOutput{}, err
+		return nil, err
 	}
 
 	changed := false
 
 	if input.AppendBody != nil {
 		if strings.TrimSpace(*input.AppendBody) == "" {
-			return nil, UpdateIdeaOutput{}, fmt.Errorf("append_body cannot be empty")
+			return nil, fmt.Errorf("append_body cannot be empty")
 		}
 		idea.Body += appendSeparator + *input.AppendBody
 		changed = true
@@ -93,7 +105,7 @@ func UpdateIdea(ctx context.Context, _ *mcp.CallToolRequest, input UpdateIdeaInp
 		status := domain.IdeaStatus(*input.Status)
 		if status != idea.Status {
 			if !transitionAllowed(idea.Status, status) {
-				return nil, UpdateIdeaOutput{}, fmt.Errorf("status can't change from %s to %s", idea.Status, status)
+				return nil, fmt.Errorf("status can't change from %s to %s", idea.Status, status)
 			}
 			idea.Status = status
 			changed = true
@@ -102,15 +114,15 @@ func UpdateIdea(ctx context.Context, _ *mcp.CallToolRequest, input UpdateIdeaInp
 
 	if changed {
 		if err := db.UpdateIdea(ctx, idea); err != nil {
-			return nil, UpdateIdeaOutput{}, fmt.Errorf("failed to update idea: %w", err)
+			return nil, fmt.Errorf("failed to update idea: %w", err)
 		}
 		idea, err = db.GetIdea(ctx, input.IdeaID, userID)
 		if err != nil {
-			return nil, UpdateIdeaOutput{}, fmt.Errorf("failed to fetch updated idea: %w", err)
+			return nil, fmt.Errorf("failed to fetch updated idea: %w", err)
 		}
 	}
 
-	return nil, UpdateIdeaOutput{Idea: ideaToResult(*idea)}, nil
+	return idea, nil
 }
 
 // checkIdeaOpen rejects changes to a resolved idea; shared by update_idea

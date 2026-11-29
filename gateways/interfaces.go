@@ -113,6 +113,20 @@ type DB interface {
 	UpdateIdea(ctx context.Context, idea *domain.Idea) error                                // body, status, updated_at; caller has already merged the change onto a fetched idea
 	ResolveIdea(ctx context.Context, resolve domain.IdeaResolve) error                      // sets status=resolved + resolution fields (overwrites them when re-resolving a blocked idea); for merged also re-points ideas merged into IdeaID to MergedIntoID in the same statement
 
+	// Plans (see docs/functions/planning-spec.md)
+	CreatePlan(ctx context.Context, plan *domain.Plan, now time.Time) (int64, error) // ends the open plan (ends_at = now), inserts the plan and its Blocks, one transaction
+	GetPlan(ctx context.Context, planID int64, userID int64) (*domain.Plan, error)   // without Blocks; nil when not found
+	ListPlans(ctx context.Context, filter domain.PlanFilter) ([]domain.Plan, error)  // without Blocks
+	UpdatePlan(ctx context.Context, plan *domain.Plan) error                         // focus, ends_at, updated_at
+	DeletePlan(ctx context.Context, planID int64, userID int64) error                // blocks cascade, their points stay
+
+	// Plan blocks
+	CreatePlanBlock(ctx context.Context, block *domain.PlanBlock) (int64, error)
+	ListPlanBlocks(ctx context.Context, planIDs []int64, userID int64) ([]domain.PlanBlock, error) // fills ActivityName, StepName, DoneAt; ordered by plan_id, position
+	UpdatePlanBlock(ctx context.Context, block *domain.PlanBlock) error                            // position, title, step_id, idea_id, priority, progress_point_id, updated_at
+	SwapPlanBlocks(ctx context.Context, blockID, otherBlockID int64, userID int64) error           // swaps position, sets updated_at, one transaction
+	DeletePlanBlock(ctx context.Context, blockID int64, userID int64) error
+
 	// Docs (see docs/functions/docs-spec.md)
 	CreateDoc(ctx context.Context, doc *domain.Doc) (int64, error)
 	GetDoc(ctx context.Context, docID int64, userID int64) (*domain.Doc, error) // nil when not found

@@ -420,7 +420,7 @@ func BrowseWebHandler(c *gin.Context) {
 	}
 	userID := webui.CurrentUserID(c)
 
-	achievementTiles, err := achievements.BuildAchievementTiles(ctx, db, userID, time.Now().UTC(), progressAchievementTypes)
+	achievementTiles, err := achievements.BuildAchievementTiles(ctx, db, userID, time.Now().UTC(), progressAchievementTypes, nil)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load achievements: %v", err)
 		return
@@ -537,9 +537,10 @@ func BrowseNewPointWebHandler(c *gin.Context) {
 // BrowseCreatePointWebHandler handles POST /web/progress/browse/{id}/points:
 // logs a progress point from the standalone log-a-point page's form,
 // instead of requiring the MCP tool create_progress_point. Validation is
-// shared with that tool via createProgressPoint
+// shared with that tool via CreatePoint
 // (create_progress_point_mcp.go), so the two entry points can't drift
-// apart. On success it redirects to the GET drill-down (write-then-redirect,
+// apart. On success it redirects to the form's return_to (a /web/ path, e.g.
+// the plan page's diary form) or the GET drill-down (write-then-redirect,
 // same pattern as achievements.RefreshWebHandler); on failure it re-renders the
 // same log-a-point page in place with an inline error, same pattern as
 // money's CSV import form.
@@ -598,7 +599,7 @@ func BrowseCreatePointWebHandler(c *gin.Context) {
 		executedStepID = &id
 	}
 
-	point, err := createProgressPoint(ctx, db, userID, activityID, value, c.PostForm("note"), hoursLeft, progressAt, executedStepID)
+	point, err := CreatePoint(ctx, db, userID, activityID, value, c.PostForm("note"), hoursLeft, progressAt, executedStepID)
 	if err != nil {
 		renderNewPointPage(c, activityID, err.Error())
 		return
@@ -610,7 +611,7 @@ func BrowseCreatePointWebHandler(c *gin.Context) {
 		return
 	}
 
-	c.Redirect(http.StatusFound, fmt.Sprintf("/web/progress/browse/%d", activityID))
+	c.Redirect(http.StatusFound, webui.ReturnTo(c.PostForm("return_to"), fmt.Sprintf("/web/progress/browse/%d", activityID)))
 }
 
 // applyStepFormActions closes every checked one_time step and queues new steps from

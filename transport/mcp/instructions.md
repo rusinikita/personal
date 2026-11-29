@@ -31,6 +31,13 @@ Tools live in `action/progress` and `action/achievements`.
 - Reflection / check-in session: call `get_progress_type_examples` first (metaphor ↔ value mapping), then `get_activity_list` for what's due.
 - Everything else — activity lifecycle, steps, achievements, limits, rituals — isn't repeated here: call `list_docs` to find the id of «Механика системы» (schema/tools, normative against the code) or «Ритуалы и процесс» (when/why/process, the user's own operating manual), then `get_doc` with it — use its `table_of_contents` to jump to the section you need.
 
+## Planning
+
+Tools: `create_plan`, `get_plan`, `list_plans`, `edit_plan`, `add_plan_blocks`, `edit_plan_block`, `delete_plan_block`, `mark_plan_block_done`, `delete_plan`.
+
+- The plan of a period: a focus and an ordered queue of untimed blocks, each a session of work on an activity (optionally a step, or a spike on an idea). At most one open plan; `create_plan` at the planning ritual ends the open one.
+- "What's next" / "I did it": `get_plan` (its `current_block_id`), then `mark_plan_block_done` with the user's comment. The ritual itself (focus, spike blocks, the planning block of 70) is in «Ритуалы и процесс»; the rules are in `docs/functions/planning-spec.md`.
+
 ## Ideas
 
 Tools: `create_idea`, `list_ideas`, `search_ideas`, `update_idea`, `resolve_idea`.
@@ -56,7 +63,7 @@ Tools: `list_docs`, `get_doc`, `create_doc`, `edit_doc`, `create_doc_chunk`, `ed
 
 Tools: `get_profile`, `edit_profile`.
 
-- The user's settings: `manifest_doc_id` (which document is the user's manifest; read it with `get_doc`) and the WIP limits (`max_active_activities`, `max_active_activities_per_progress_type`, `max_achievements`). Read the limits from `get_profile` instead of assuming the defaults.
+- The user's settings: `manifest_doc_id` (which document is the user's manifest; read it with `get_doc`) and the WIP limits (`max_active_activities`, `max_active_activities_per_progress_type`, `max_achievements`), `diary_activity_id` (the activity the plan page's diary form logs to). Read the limits from `get_profile` instead of assuming the defaults.
 
 ## Finance
 

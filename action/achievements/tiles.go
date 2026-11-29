@@ -145,9 +145,10 @@ func achievementCategoryRank(t domain.AchievementType) int {
 // additionally re-sorted into category buckets (activities, money, gym,
 // others) before mapping — a non-nil types subset skips this and keeps
 // ListAchievements' starts_at order, since a single-domain grid has nothing to
-// group by category.
-func BuildAchievementTiles(ctx context.Context, db gateways.DB, userID int64, at time.Time, types []domain.AchievementType) ([]webui.AchievementTileData, error) {
-	achievementList, err := db.ListAchievements(ctx, domain.AchievementFilter{UserID: userID, ActiveOnly: true, At: at, Types: types})
+// group by category. A non-empty activityIDs keeps only achievements on those
+// activities and their steps (the plan page); nil keeps every achievement.
+func BuildAchievementTiles(ctx context.Context, db gateways.DB, userID int64, at time.Time, types []domain.AchievementType, activityIDs []int64) ([]webui.AchievementTileData, error) {
+	achievementList, err := db.ListAchievements(ctx, domain.AchievementFilter{UserID: userID, ActiveOnly: true, At: at, Types: types, ActivityIDs: activityIDs})
 	if err != nil {
 		return nil, err
 	}

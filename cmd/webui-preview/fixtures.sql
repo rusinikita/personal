@@ -7,7 +7,7 @@
 -- Users (login: user / 1234)
 -- =====================================================
 INSERT INTO users (id, name, password_hash, settings) VALUES
-    (1, 'user', '$2a$10$AlJcmtaB/e9NCntstjXhOOGUZykVIKt4E7CBk2YmnIjzLd1GcI/52', '{"manifest_doc_id": 2, "max_active_activities": 5}');
+    (1, 'user', '$2a$10$AlJcmtaB/e9NCntstjXhOOGUZykVIKt4E7CBk2YmnIjzLd1GcI/52', '{"manifest_doc_id": 2, "max_active_activities": 5, "diary_activity_id": 7}');
 
 -- =====================================================
 -- Progress
@@ -23,7 +23,9 @@ INSERT INTO activities (id, user_id, life_part_ids, name, description, progress_
     (3, 1, '{}', 'Mood check-in', '', 'mood', 1, now() - interval '90 days', NULL, 'active'),
     (4, 1, '{2,3}', 'Call mom', '', 'promise_state', 7, now() - interval '30 days', NULL, 'active'),
     (5, 1, '{1}', 'Read "Designing Data-Intensive Applications"', '', 'project_progress', 3, now() - interval '120 days', now() - interval '20 days', 'finished'),
-    (6, 1, '{2}', 'Morning run', '', 'habit_progress', 2, now() - interval '45 days', NULL, 'paused');
+    (6, 1, '{2}', 'Morning run', '', 'habit_progress', 2, now() - interval '45 days', NULL, 'paused'),
+    (7, 1, '{}', 'Diary and notes', '', 'habit_progress', 1, now() - interval '90 days', NULL, 'active'),
+    (8, 1, '{}', 'Weekly planning', '', 'habit_progress', 7, now() - interval '90 days', NULL, 'active');
 
 INSERT INTO steps (id, user_id, activity_id, name, type, status, created_at) VALUES
     (1, 1, 1, 'Wire up steps UI', 'one_time', 'active', now() - interval '2 days'),
@@ -115,6 +117,28 @@ INSERT INTO ideas (id, user_id, body, status, resolution, merged_into_id, resolv
     (5, 1, 'Take a sailing course', 'resolved', 'merged', 1, now() - interval '20 days', now() - interval '20 days', now() - interval '20 days'),
     (6, 1, 'Sailing weekend in Limassol', 'resolved', 'merged', 1, now() - interval '3 days', now() - interval '3 days', now() - interval '3 days'),
     (7, 1, 'Blog: how the tracker is built', 'resolved', 'merged', 3, now() - interval '10 days', now() - interval '10 days', now() - interval '10 days');
+
+-- =====================================================
+-- Planning
+-- =====================================================
+-- An expired plan of the previous week and the open plan of this week:
+-- two blocks done, the current one, a spike on idea 1 and the queue.
+INSERT INTO plans (id, user_id, focus, ends_at, created_at, updated_at) VALUES
+    (1, 1, 'Move every dashboard to the webui design system', now() - interval '2 days', now() - interval '9 days', now() - interval '2 days'),
+    (2, 1, 'Ship planning to the desk tablet', now() + interval '5 days', now() - interval '2 days', now() - interval '2 days');
+
+INSERT INTO plan_blocks (user_id, plan_id, position, activity_id, step_id, idea_id, title, priority, progress_point_id, created_at, updated_at) VALUES
+    (1, 1, 1, 1, NULL, NULL, 'Money dashboard on webui', 'vital', (SELECT id FROM activity_progress WHERE note = 'Shipped cookie-based session login'), now() - interval '9 days', now() - interval '3 days'),
+    (1, 1, 2, 1, NULL, NULL, 'Workouts dashboard on webui', 'vital', NULL, now() - interval '9 days', now() - interval '9 days'),
+    (1, 1, 3, 2, NULL, NULL, 'Gym', 'optional', NULL, now() - interval '9 days', now() - interval '9 days'),
+    (1, 2, 1, 1, 1, NULL, 'Steps UI on the plan page', 'vital', (SELECT id FROM activity_progress WHERE note = 'Wired up the transport/web package'), now() - interval '2 days', now() - interval '20 hours'),
+    (1, 2, 2, 2, NULL, NULL, 'Leg day', 'optional', (SELECT id FROM activity_progress WHERE note = 'Leg day, felt strong'), now() - interval '2 days', now() - interval '20 hours'),
+    (1, 2, 3, 1, 2, NULL, 'E2E tests for planning', 'vital', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 4, 8, NULL, 1, 'Spike: is sailing worth a season?', 'important', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 5, 2, 3, NULL, 'Push day', 'optional', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 6, 4, NULL, NULL, 'Call mom on Sunday', 'important', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 7, 1, NULL, NULL, 'Plan page on the e-ink display', 'important', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 8, 8, NULL, NULL, 'Weekly planning', 'vital', NULL, now() - interval '2 days', now() - interval '2 days');
 
 -- =====================================================
 -- Docs
@@ -288,6 +312,7 @@ SELECT setval(pg_get_serial_sequence('steps', 'id'), (SELECT max(id) FROM steps)
 SELECT setval(pg_get_serial_sequence('exercises', 'id'), (SELECT max(id) FROM exercises));
 SELECT setval(pg_get_serial_sequence('workouts', 'id'), (SELECT max(id) FROM workouts));
 SELECT setval(pg_get_serial_sequence('ideas', 'id'), (SELECT max(id) FROM ideas));
+SELECT setval(pg_get_serial_sequence('plans', 'id'), (SELECT max(id) FROM plans));
 SELECT setval(pg_get_serial_sequence('docs', 'id'), (SELECT max(id) FROM docs));
 SELECT setval(pg_get_serial_sequence('learning_plans', 'id'), (SELECT max(id) FROM learning_plans));
 SELECT setval(pg_get_serial_sequence('skills', 'id'), (SELECT max(id) FROM skills));

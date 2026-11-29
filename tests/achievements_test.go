@@ -661,3 +661,37 @@ func (s *IntegrationTestSuite) TestUpdateAchievement_Limit() {
 		s.True(endsAt(expired.ID).After(now))
 	})
 }
+
+func (s *IntegrationTestSuite) TestListAchievements_ActivityIDs() {
+	ctx := s.Context()
+	userID := s.UserID()
+	now := time.Now().UTC()
+	greek := s.createActivity(ctx, "Greek", domain.ProgressTypeHabitProgress, now.AddDate(0, 0, -30))
+	gym := s.createActivity(ctx, "Gym", domain.ProgressTypeHabitProgress, now.AddDate(0, 0, -30))
+	_, step, err := progress.CreateStep(ctx, nil, progress.CreateStepInput{ActivityID: greek, Name: "Speaking club", Type: "repeatable"})
+	require.NoError(s.T(), err)
+	stepID := step.Step.ID
+
+	create := func(input achievements.CreateAchievementInput) int64 {
+		_, out, err := achievements.CreateAchievement(ctx, nil, input)
+		require.NoError(s.T(), err)
+		require.Empty(s.T(), out.Error)
+		return out.Achievement.ID
+	}
+	onActivity := create(achievements.CreateAchievementInput{Name: "Greek 30", AchievementType: "activity_occurrence_count", TargetValue: 30, ActivityID: &greek})
+	onStep := create(achievements.CreateAchievementInput{Name: "Club 10", AchievementType: "step_execution_count", TargetValue: 10, StepID: &stepID})
+	create(achievements.CreateAchievementInput{Name: "Gym 50", AchievementType: "activity_occurrence_count", TargetValue: 50, ActivityID: &gym})
+	create(achievements.CreateAchievementInput{Name: "Books", AchievementType: "manual", TargetValue: 12})
+
+	list, err := s.Repo().ListAchievements(ctx, domain.AchievementFilter{UserID: userID, ActivityIDs: []int64{greek}})
+	require.NoError(s.T(), err)
+	ids := make([]int64, len(list))
+	for i, a := range list {
+		ids[i] = a.ID
+	}
+	assert.ElementsMatch(s.T(), []int64{onActivity, onStep}, ids)
+
+	all, err := s.Repo().ListAchievements(ctx, domain.AchievementFilter{UserID: userID})
+	require.NoError(s.T(), err)
+	assert.Len(s.T(), all, 4)
+}

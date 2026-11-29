@@ -103,8 +103,9 @@ type AchievementUpdate struct {
 // is no separate GetAchievementProgress, ListAchievements covers it with these two extra
 // fields).
 type AchievementFilter struct {
-	UserID     int64
-	ActiveOnly bool              // starts_at <= At AND (ends_at IS NULL OR ends_at >= At)
-	At         time.Time         // moment ActiveOnly's window is evaluated against; zero value means now
-	Types      []AchievementType // nil/empty = every type; non-empty scopes to a subset (e.g. Money's embedded tile grid)
+	UserID      int64
+	ActiveOnly  bool              // starts_at <= At AND (ends_at IS NULL OR ends_at >= At)
+	At          time.Time         // moment ActiveOnly's window is evaluated against; zero value means now
+	Types       []AchievementType // nil/empty = every type; non-empty scopes to a subset (e.g. Money's embedded tile grid)
+	ActivityIDs []int64           // nil/empty = no filter; non-empty: only achievements on these activities (and on steps of them)
 }
