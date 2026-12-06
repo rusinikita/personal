@@ -1,7 +1,9 @@
 package tests
 
 // Covers the "Spending Export" screen from docs/functions/money-spec.md
-// (backlog: 22-08-26 — Spending export & category view for Money):
+// (backlog: 22-08-26 — Spending export & category view for Money;
+// 06-12-26 — spending export resets amounts on a date change and links to
+// transactions):
 // GET /web/money/export (filter + editable preview) and
 // GET /web/money/export/download (the CSV itself). Uses
 // moneyDashboardRouter and addTransaction from money_dashboard_web_test.go.
@@ -33,8 +35,8 @@ func (s *IntegrationTestSuite) TestExportPreview_DefaultRange_CurrentCalendarMon
 
 	assert.Equal(s.T(), http.StatusOK, w.Code)
 	body := w.Body.String()
-	assert.Contains(s.T(), body, `<td style="vertical-align:middle">groceries</td>`)
-	assert.NotContains(s.T(), body, `<td style="vertical-align:middle">rent</td>`, "a transaction outside the current calendar month must not appear in the default-range preview")
+	assert.Contains(s.T(), body, `name="incl[groceries]"`)
+	assert.NotContains(s.T(), body, `name="incl[rent]"`, "a transaction outside the current calendar month must not appear in the default-range preview")
 }
 
 func (s *IntegrationTestSuite) TestExportPreview_CustomRange_AllCategoriesIncludedByDefault_RealTotalsAndCount() {
@@ -95,6 +97,49 @@ func (s *IntegrationTestSuite) TestExportPreview_OverrideAmount_ReflectedInInput
 	assert.Contains(s.T(), body, `name="amt[groceries]" value="42.50"`, "amount input must reflect the submitted override, not the real total")
 	assert.Contains(s.T(), body, "€100.00", "real total column must still show the unmodified real total")
 	assert.Contains(s.T(), body, "€42.50", "running total must use the overridden amount")
+}
+
+func (s *IntegrationTestSuite) TestExportPreview_DateForm_SeparateFromTableForm() {
+	ctx := s.Context()
+	day := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	s.addTransaction(ctx, "expense", "groceries", "Lidl", 100, day)
+
+	r := s.moneyDashboardRouter(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/web/money/export?from=2026-06-01&to=2026-06-30&incl%5Bgroceries%5D=on&amt%5Bgroceries%5D=42.50", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	assert.Equal(s.T(), http.StatusOK, w.Code)
+	body := w.Body.String()
+
+	forms := strings.Split(body, "<form ")
+	require.Len(s.T(), forms, 3, "the page must have exactly two forms: the date filter and the table")
+	dateForm := forms[1][:strings.Index(forms[1], "</form>")]
+	tableForm := forms[2][:strings.Index(forms[2], "</form>")]
+
+	assert.Contains(s.T(), dateForm, `<input type="date" name="from" value="2026-06-01">`)
+	assert.Contains(s.T(), dateForm, `<input type="date" name="to" value="2026-06-30">`)
+	assert.NotContains(s.T(), dateForm, "incl[", "the date form must not carry the old range's checkboxes")
+	assert.NotContains(s.T(), dateForm, "amt[", "the date form must not carry the old range's amounts")
+
+	assert.Contains(s.T(), tableForm, `<input type="hidden" name="from" value="2026-06-01">`)
+	assert.Contains(s.T(), tableForm, `<input type="hidden" name="to" value="2026-06-30">`)
+	assert.Contains(s.T(), tableForm, `name="amt[groceries]" value="42.50"`)
+	assert.Contains(s.T(), tableForm, `formaction="/web/money/export/download"`)
+}
+
+func (s *IntegrationTestSuite) TestExportPreview_CategoryRow_LinksToTransactions() {
+	ctx := s.Context()
+	day := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	s.addTransaction(ctx, "expense", "eating out", "Wolt", 30, day)
+
+	r := s.moneyDashboardRouter(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/web/money/export?from=2026-06-01&to=2026-06-30", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	assert.Equal(s.T(), http.StatusOK, w.Code)
+	assert.Contains(s.T(), w.Body.String(), `<a href="/web/money/transactions?category=eating%20out&from=2026-06-01&to=2026-06-30">eating out</a>`)
 }
 
 // --- GET /web/money/export/download ----------------------------------------

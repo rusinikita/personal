@@ -332,7 +332,9 @@ Both routes share the same query params, all optional, all GET (no session state
 
 **`GET /web/money/export`** (preview) renders:
 - The date filter form (from/to inputs, "Apply" — same outline-Clear-next-to-Apply convention as the rest of the dashboard)
-- One `<form method="GET">` containing: a table with one row per top-level category — checkbox, category name, real total (EUR), count, editable amount input — a running total row (sum of `amt` over included rows, computed from the submitted state so an edit or exclusion is reflected immediately), and two submit buttons: "Update" (`formaction="/web/money/export"`) and "Export CSV" (`formaction="/web/money/export/download"`)
+- One `<form method="GET">` containing: `from`/`to` as hidden inputs holding the range the table shows, a table with one row per top-level category — checkbox, category name, real total (EUR), count, editable amount input — a running total row (sum of `amt` over included rows, computed from the submitted state so an edit or exclusion is reflected immediately), and two submit buttons: "Update" (`formaction="/web/money/export"`) and "Export CSV" (`formaction="/web/money/export/download"`)
+- The date filter form and the table form are two separate forms: the date form submits only `from`/`to`, so changing the range drops the `incl`/`amt` state of the old range and every category comes back included at its real total for the new range. "Update" and "Export CSV" submit the hidden `from`/`to`, so the CSV always matches the range in the table, even if the date inputs were edited without pressing "Apply"
+- Each category name links to `/web/money/transactions?category=<category>&from=<from>&to=<to>` with the table's range, to check the transactions behind a total before exporting it
 
 **`GET /web/money/export/download`** re-runs `GetSpendingByCategory` for the same `from`/`to`, filters to categories present in `incl`, and streams `text/csv` with `Content-Disposition: attachment; filename="spending-export-<from>-<to>.csv"`, columns: Category, Amount (EUR), Count.
 
@@ -425,7 +427,7 @@ In `tests/money_edit_delete_test.go`:
 
 In `tests/money_export_web_test.go`:
 
-- `TestExportPreview_*`: default range, current calendar month; custom range, all categories included by default, real totals and count; excluded category, drops out of running total; override amount, reflected in input and running total
+- `TestExportPreview_*`: default range, current calendar month; custom range, all categories included by default, real totals and count; excluded category, drops out of running total; override amount, reflected in input and running total; date form, separate from the table form and carries no `incl`/`amt` inputs, table form carries the shown range as hidden `from`/`to`; category row, links to transactions filtered by category, from and to
 - `TestExportDownload_*`: no selection, all categories at real totals; excluded category, absent from CSV; overridden amount, used instead of real total; category with comma, quoted per RFC 4180
 
 In `tests/money_get_transactions_test.go`:
@@ -438,6 +440,7 @@ In `tests/money_import_test.go`:
 
 ## Changelog
 
+- **06-12-26** — spending export: date filter form split from the table form so a range change resets `incl`/`amt`; category rows link to the transactions list (Web UI → Spending Export, E2E Tests)
 - **18-11-26** — category rules retuned from existing transactions' final categories: one-off replay procedure, existing transactions not re-categorized (Web UI → Import Page, E2E Tests)
 - **03-10-26** — migrated to the new spec template: removed Best Practices Applied and the sequence diagrams together with every reference to them; Configuration narrowed (enum list dropped); added E2E Tests; added Changelog (Architecture Diagrams, Configuration, E2E Tests, Changelog)
 - **29-09-26** — category table's last-month column split into current and previous month (Web UI)

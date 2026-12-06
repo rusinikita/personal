@@ -21,26 +21,30 @@ import (
 	"personal/gateways"
 )
 
-// exportPreviewFormSrc renders the date filter fields, one row per category
-// (checkbox + real total + count + editable amount), a running total, and
-// two submit buttons targeting the preview and download routes via
-// formaction — one <form method="GET"> so incl[]/amt[] state always lives in
-// the URL, never server-side session state (money-spec.md's "Export state
-// lives entirely in the URL").
-const exportPreviewFormSrc = `<form method="GET">
+// exportPreviewFormSrc renders two GET forms: the date filter, which submits
+// only from/to so a range change drops the old range's incl[]/amt[] state,
+// and the table form — one row per category (checkbox + real total + count +
+// editable amount), a running total, and two submit buttons targeting the
+// preview and download routes via formaction — which carries the shown range
+// as hidden from/to so the CSV always matches the table.
+const exportPreviewFormSrc = `<form method="GET" action="/web/money/export">
 <fieldset role="group">
 <input type="date" name="from" value="{{.From}}">
 <input type="date" name="to" value="{{.To}}">
-<button type="submit" formaction="/web/money/export">Update</button>
+<button type="submit">Apply</button>
 <a href="/web/money/export" role="button" class="outline">Clear</a>
 </fieldset>
+</form>
+<form method="GET">
+<input type="hidden" name="from" value="{{.From}}">
+<input type="hidden" name="to" value="{{.To}}">
 <article>
 <table>
 <thead><tr><th style="vertical-align:middle"></th><th style="vertical-align:middle">Category</th><th style="text-align:right;vertical-align:middle">Total</th><th style="text-align:right;vertical-align:middle">Count</th><th style="text-align:right;vertical-align:middle">Export amount</th></tr></thead>
 <tbody>
 {{range .Rows}}<tr>
 <td style="vertical-align:middle"><input type="checkbox" name="incl[{{.Category}}]" {{if .Included}}checked{{end}} style="margin:0"></td>
-<td style="vertical-align:middle">{{.Category}}</td>
+<td style="vertical-align:middle"><a href="/web/money/transactions?category={{.Category}}&from={{$.From}}&to={{$.To}}">{{.Category}}</a></td>
 <td style="text-align:right;vertical-align:middle">{{.RealTotal}}</td>
 <td style="text-align:right;vertical-align:middle">{{.Count}}</td>
 <td style="text-align:right;vertical-align:middle"><input type="text" name="amt[{{.Category}}]" value="{{.Amount}}" style="margin:0;width:8rem"></td>
@@ -50,7 +54,10 @@ const exportPreviewFormSrc = `<form method="GET">
 <tfoot><tr><td></td><td>Total</td><td></td><td></td><td style="text-align:right">{{.RunningTotal}}</td></tr></tfoot>
 </table>
 </article>
+<div role="group">
+<button type="submit" formaction="/web/money/export" class="outline">Update</button>
 <button type="submit" formaction="/web/money/export/download">Export CSV</button>
+</div>
 </form>`
 
 var exportPreviewFormTemplate = template.Must(template.New("exportPreviewForm").Parse(exportPreviewFormSrc))
