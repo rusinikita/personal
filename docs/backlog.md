@@ -4,6 +4,43 @@ List of ideas for future work. Each idea must be turned into a feature document 
 
 Each item is headed by the date it was added (DD-MM-YY), not a sequence number — that way removing a done item never forces renumbering the rest. When one item depends on another, reference it by date + title. Items are listed in rough priority order (top = next), not by date.
 
+## 06-12-26 — Achievements: rework into a profile tab of earned achievements
+
+Remove the current achievements feature from MCP and the web (progress tracking per type, `/web/achievements`, the e-ink page, the tiles embedded in Money, Progress and Workouts) and replace it with a tab on the profile page that lists achievements already earned. The agent creates them at the retro, as a record of what was achieved, not a target with computed progress.
+
+**Why:** achievements as targets with computed progress duplicate what activities, steps and plans already track, and they aren't used in the current process. What the retro needs is a place to write down what was actually achieved and see it later.
+
+**Open question:** decide in the feature doc what an earned achievement holds (title, description, date, link to an activity or a value), whether existing achievement rows are migrated or dropped, and what replaces the achievements e-ink page (related to 01-11-26 — New glanceable dashboard for e-ink displays and a desk tablet).
+
+**Depends on:** `docs/functions/achievements-spec.md` (implemented), `docs/functions/profile-spec.md` (implemented)
+
+## 06-12-26 — Planning: plan blocks in the calendar as an .ics feed
+
+Give plan blocks a time slot and serve them as an iCalendar feed, so they show in the calendar apps the user already uses (Google Calendar on the web and Android, macOS Calendar), linked to the block by id instead of by an `activity_id` in the event description.
+
+- **Time on a block:** a block gets an optional start and end. Only blocks with a time go into the feed; untimed blocks stay in the queue as now.
+- **Feed:** a `GET` `.ics` feed with one VEVENT per timed block: `UID` built from the block id, title from the activity / step, block status shown in the title (e.g. ✓ when done). Opened by a personal link with a key, no web session (related to 29-11-26 — Personal links for screen pages instead of the default user).
+- **Done link:** the event description links to the block page with done, reusing `POST /web/plan/blocks/{id}/done`. No skip link: a block that didn't happen is moved by the reschedule link instead.
+- **Reschedule link:** the event description also links to a page that moves the block to another time or back to the untimed queue; the feed picks the new time up on its next refresh.
+- **Order and time on the plan page:** `GET /web/plan` gets forms to move a pending block up or down the queue and to set, change or clear its start and end, so the plan can be rearranged without the agent and `edit_plan_block`. The reschedule link opens the same form for one block. The forms share validation and writes with `edit_plan_block`.
+- **Move up / down:** `POST /web/plan/blocks/{id}/move` with `direction=up|down` swaps the block with the nearest pending block above or below it (done blocks in between are passed over) through `SwapPlanBlocks`, then `303` to `GET /web/plan`. A done block, an ended plan or no pending neighbour in that direction → re-render with an inline error, nothing changed; 404 for a missing or another user's block. The page shows ↑ / ↓ one-tap forms on each pending block, hiding ↑ on the first and ↓ on the last one.
+- **Skip replaced by ↓:** skip is the same swap with the next pending block, so the «Пропустить» button and `POST /web/plan/blocks/{id}/skip` are removed and `TestPlanBlockSkipWeb` moves into the move tests.
+- **Busy slots in the work calendar:** a Google Apps Script in the work account fetches the feed on a timer and copies each block into the primary calendar as a private "Busy" event (tagged with the `UID`, updated and deleted on later runs), because a calendar subscribed by URL doesn't count for free/busy. The script lives outside the repo; the feature doc only fixes the feed format it relies on. A ready-made script to check first: GAS-ICS-Sync.
+
+**Rejected (spike 06-12-26 with a mock `.ics` feed and a read-only CalDAV server):**
+- *Google Tasks* (API or Apps Script): the API keeps only the due date and drops the time, so a task can't sit in a time slot; not shown in macOS Calendar; tasks don't count for free/busy.
+- *Calendar API with OAuth or a service account*: needs a Google Cloud project; OAuth also needs a consent screen and token refresh (7-day tokens while the app is in testing).
+- *CalDAV server*: Google Calendar on the web can't connect it, Android needs DAVx⁵ or OneCalendar; macOS Calendar received the mock's VTODO but didn't show it.
+- *VTODO in the feed*: Google and macOS Calendar ignore tasks in a subscribed feed, so blocks go out as events.
+
+Known trade-off: Google refreshes a subscribed feed every few hours, so a done or reschedule shows in Google with a delay (Apple Calendar can poll every 5 minutes).
+
+**Why:** a block is marked done only through the agent at the retro ("did / didn't"), and calendar slots are tied to blocks only by text in the event description. With the feed the calendar shows the plan itself, and a block can be marked done or moved right from the event in any calendar app, without a third-party task service. Today the queue order changes only through MCP (the page's skip only swaps a block with the next one), so rearranging the week needs a session with the agent.
+
+**Open question:** decide in the feature doc whether a subscribed Google calendar sends event notifications (if not, alerts come from the Apps Script copy or from Telegram), how the reschedule page picks the new time, how queue order and time fit together (proposal: timed blocks are listed separately by start time and take no part in ↑ / ↓, which move only untimed blocks; moving a timed block means changing its time), and what happens to a timed block that wasn't marked by the end of its slot.
+
+**Depends on:** `docs/functions/planning-spec.md` (implemented)
+
 ## 02-11-26 — Learning: pronunciation audio for words
 
 A play button next to a word on the flashcard / review page, the vocabulary list and the word page, so the user hears how the term is pronounced (mainly Greek; terms of a plan without a language, like Kubernetes, have no audio).
