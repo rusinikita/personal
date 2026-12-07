@@ -9,6 +9,10 @@
 INSERT INTO users (id, name, password_hash, settings) VALUES
     (1, 'user', '$2a$10$AlJcmtaB/e9NCntstjXhOOGUZykVIKt4E7CBk2YmnIjzLd1GcI/52', '{"manifest_doc_id": 2, "max_active_activities": 5, "diary_activity_id": 7}');
 
+-- Screen key: /web/profile shows the screen links, which open the e-ink pages.
+INSERT INTO user_keys (user_id, secret, created_at) VALUES
+    (1, 1234567890123456789, now() - interval '3 days');
+
 -- =====================================================
 -- Progress
 -- =====================================================

@@ -11,7 +11,7 @@ Subdomain (`action/profile`) that makes users real rows in the database and give
 
 Interfaces:
 - **MCP**: `get_profile`, `edit_profile`.
-- **Web**: one profile page with a settings form and a manifest document picker, linked from the user menu in the shell header (`webui-spec.md`).
+- **Web**: one profile page with a settings form, a manifest document picker and the screen links (personal links for the e-ink pages, `auth-spec.md`), linked from the user menu in the shell header (`webui-spec.md`).
 
 Out of scope: creating users or changing passwords through MCP or web, deleting users, defining the manifest.
 
@@ -44,7 +44,8 @@ graph TD
     User -->|login| Auth[action/auth]
     MCP --> Profile[action/profile]
     Web --> Profile
-    Profile --> DB[(Postgres: users, docs, activities)]
+    Profile --> DB[(Postgres: users, docs, activities, user_keys)]
+    Profile -->|NewScreenKey, EncodeScreenKey| Auth
     Progress[action/progress] -->|LoadLimits| Profile
     Achievements[action/achievements] -->|LoadLimits| Profile
     Auth --> DB
@@ -167,6 +168,12 @@ Partial update of `settings` (key → value): only given keys change, a value eq
 
 Profile page: name, a settings form: a number input per `int` setting showing its default, a select per `doc` setting listing the user's documents plus «none», a multi-select per `activities` setting listing the user's `status = active` activities with the saved ones selected. Linked from the shell's user menu.
 
+Below the settings, a «Ссылки для экранов» section: with a key (`GetUserKey`), the full link (`BASE_URL` + path + `?key=` + `auth.EncodeScreenKey`) for each of `auth.ScreenPages` and a «Новый ключ» button with a note that the old links stop working; without one, only a «Создать ссылки» button. Both buttons post to `POST /web/profile/screen-key`.
+
+### POST /web/profile/screen-key
+
+Replaces the user's key with a new one (`auth.NewScreenKey`: delete the old row, insert a new one), then `303` to `GET /web/profile`. No fields.
+
 ### POST /web/profile
 
 Saves the form through the same validation and write path as `edit_profile` (nothing selected in a multi-select clears that list), then redirects `303` to `GET /web/profile`; on a validation error re-renders the page with an inline error and saves nothing.
@@ -186,9 +193,11 @@ Saves the form through the same validation and write path as `edit_profile` (not
 
 - `TestGetProfile`: fresh user shows all settings at defaults; changed setting shows its value; `manifest_doc_id` shows the document title; `limit_exempt_activity_ids` lists activities with names, a deleted activity left out
 - `TestEditProfile`: one setting changes, others stay; value equal to default removes the key; set and clear `manifest_doc_id`; empty settings, unknown key, value below min or above max, other user's document, non-existent document fail and change nothing; set, replace and clear `limit_exempt_activity_ids`; paused, other user's or non-existent activity, number instead of array fail and change nothing
+- `TestProfileWeb_ScreenKey`: no key → «Создать ссылки», no links; `POST /web/profile/screen-key` → `303`, the page shows the three links with a key that opens `/web/plan/eink` with this user's plan; a second `POST` changes the key, the old link gets `401`, one row in `user_keys`; another user's key is untouched
 - `TestProfileWeb`: `GET /web/profile` shows settings with defaults and the user's documents in the manifest select, not another user's; the exemption multi-select lists only the user's active activities, saved ones selected; `POST` saves and redirects `303`, including the exemption selection and clearing it; out-of-range value re-renders with an error and saves nothing
 
 ## Changelog
 
+- **07-12-26** — «Ссылки для экранов» section on the profile page and `POST /web/profile/screen-key` to replace the user's one key (Overview, Architecture Diagrams, HTTP Handlers, E2E Tests)
 - **28-11-26** — limits are now enforced (by progress and achievements through `LoadLimits`); new `activities` setting kind and `limit_exempt_activity_ids` setting for activities outside the WIP limit, multi-select on the web page (Overview, Architecture Diagrams, Go Code Structure, MCP Tools, HTTP Handlers, Configuration, E2E Tests)
 - **21-11-26** — initial version: `users` table replacing the `USERS` env var as the login store (users moved by hand with SQL), key-value settings with WIP limits and `manifest_doc_id` as a link to a document, `get_profile` / `edit_profile`, profile web page

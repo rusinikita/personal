@@ -5,13 +5,10 @@ import (
 	"net/http/httptest"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"personal/action/progress"
 	"personal/domain"
-	"personal/gateways"
 )
 
 func (s *IntegrationTestSuite) TestProgressDashboard_Rendering() {
@@ -43,25 +40,12 @@ func (s *IntegrationTestSuite) TestProgressDashboard_Rendering() {
 		require.NoError(s.T(), err)
 	}
 
-	// Setup router with DB and UserID middleware
-	gin.SetMode(gin.TestMode)
-	router := gin.Default()
-
-	// Add DB and UserID middleware
-	contextMiddleware := func(db gateways.DB, userID int64) gin.HandlerFunc {
-		return func(c *gin.Context) {
-			ctx := gateways.WithDB(c.Request.Context(), db)
-			ctx = gateways.WithUserID(ctx, userID)
-			c.Request = c.Request.WithContext(ctx)
-			c.Next()
-		}
-	}
-
-	router.GET("/web/progress", contextMiddleware(db, userID), progress.DashboardWebHandler)
+	// Opened with the user's screen key, as a display does
+	router := s.screenRouter()
 
 	// Execute
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest("GET", "/web/progress", nil)
+	req, _ := http.NewRequest("GET", "/web/progress?key="+s.screenKey(ctx), nil)
 	router.ServeHTTP(w, req)
 
 	// Assert
@@ -119,24 +103,12 @@ func (s *IntegrationTestSuite) TestProgressDashboard_ContentValidation() {
 		}
 	}
 
-	// Setup router with DB and UserID middleware
-	gin.SetMode(gin.TestMode)
-	router := gin.Default()
-
-	contextMiddleware := func(db gateways.DB, userID int64) gin.HandlerFunc {
-		return func(c *gin.Context) {
-			ctx := gateways.WithDB(c.Request.Context(), db)
-			ctx = gateways.WithUserID(ctx, userID)
-			c.Request = c.Request.WithContext(ctx)
-			c.Next()
-		}
-	}
-
-	router.GET("/web/progress", contextMiddleware(db, userID), progress.DashboardWebHandler)
+	// Opened with the user's screen key, as a display does
+	router := s.screenRouter()
 
 	// Execute
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest("GET", "/web/progress", nil)
+	req, _ := http.NewRequest("GET", "/web/progress?key="+s.screenKey(ctx), nil)
 	router.ServeHTTP(w, req)
 
 	// Assert

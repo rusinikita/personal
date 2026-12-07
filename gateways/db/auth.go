@@ -95,3 +95,29 @@ func (r *repository) DeleteExpiredOAuthState(ctx context.Context) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM oauth_refresh_token WHERE expires_at <= $1`, now)
 	return err
 }
+
+func (r *repository) GetUserKey(ctx context.Context, userID int64) (*domain.UserKey, error) {
+	var key domain.UserKey
+	err := r.db.QueryRow(ctx, `
+		SELECT user_id, secret, created_at FROM user_keys WHERE user_id = $1`, userID).
+		Scan(&key.UserID, &key.Secret, &key.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &key, nil
+}
+
+func (r *repository) ReplaceUserKey(ctx context.Context, key domain.UserKey) error {
+	return r.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM user_keys WHERE user_id = $1`, key.UserID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO user_keys (user_id, secret, created_at) VALUES ($1, $2, $3)`,
+			key.UserID, key.Secret, key.CreatedAt.UTC())
+		return err
+	})
+}

@@ -1,4 +1,4 @@
-// Achievements' e-ink dashboard: GET /web/achievements/eink, a dedicated, unauthenticated,
+// Achievements' e-ink dashboard: GET /web/achievements/eink, a dedicated, screen-key-opened,
 // fixed-viewport black-and-white/monospace page for a physical e-ink
 // display, mirroring action/progress/dashboard_web.go's screenshot
 // dashboard. Shows only the active-achievements tile grid (the same data

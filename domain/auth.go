@@ -17,6 +17,13 @@ type OAuthCode struct {
 	ExpiresAt     time.Time
 }
 
+// UserKey is the user's current screen key; at most one per user.
+type UserKey struct {
+	UserID    int64
+	Secret    int64 // random, the second number of the key
+	CreatedAt time.Time
+}
+
 // OAuthRefreshToken is one link of a rotating refresh token family.
 type OAuthRefreshToken struct {
 	TokenHash string

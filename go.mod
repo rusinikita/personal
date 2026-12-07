@@ -16,6 +16,8 @@ require (
 	gopkg.in/telebot.v3 v3.3.8
 )
 
+require github.com/sqids/sqids-go v0.4.1 // indirect
+
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/klauspost/crc32 v1.3.0 // indirect

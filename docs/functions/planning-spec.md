@@ -270,7 +270,7 @@ Hard-deletes a plan and its blocks; their progress points stay. Deleting the ope
 Both pages show the plan `get_plan` returns by default: the open plan, else the newest one as expired. Dates are shown in `Asia/Nicosia`.
 
 ### GET /web/plan/eink
-**Auth**: none, same as `GET /web/achievements/eink` (user 1), until the backlog item «Personal links for screen pages instead of the default user» replaces it.
+**Auth**: screen key (`?key=`, `ScreenMiddleware` in `auth-spec.md`), `401` without it.
 
 Fixed-viewport, black-and-white, monospace screenshot page for the e-ink display, with its own inline CSS like `/web/achievements/eink`. From top to bottom:
 - the focus, large, and the end date («до вс 06.12»);
@@ -343,7 +343,7 @@ Swaps the block with the next pending block (`SwapPlanBlocks`), then `303` to `G
   - deleting the point (`delete_progress_point`) makes the block pending again
 - `TestDeletePlan`: deletes the plan and its blocks, their points stay; deleting the open plan doesn't reopen the previous one; another user's plan fails
 - `TestPlanEinkWeb`:
-  - no auth needed; shows the focus, the end date, the current block with activity and step, the next 3 pending blocks, and vital and important blocks left
+  - opened with the user's screen key; shows the focus, the end date, the current block with activity and step, the next 3 pending blocks, and vital and important blocks left
   - an expired plan shows «План истёк» with the undone vital and important blocks
   - all blocks done → «Все блоки сделаны»
   - no plans → «Плана нет»
@@ -363,4 +363,5 @@ Swaps the block with the next pending block (`SwapPlanBlocks`), then `303` to `G
 
 ## Changelog
 
+- **07-12-26** — `GET /web/plan/eink` opens with a screen key instead of falling back to user 1 (HTTP Handlers, E2E Tests)
 - **29-11-26** — initial version: architecture of the planning subdomain (Overview, Architecture Diagrams, Database Schema, Go Code Structure); a plan is a focus and a queue of untimed blocks with at most one open plan per user (no statuses, a new plan ends the open one); screens show the open plan, else the newest as expired; every block works on an activity, optionally on a step or as a spike on an idea (a spike on a new idea is a block of 70); priority vital, important or optional; marked done (value +1 and note = title, or a custom value with a comment; no planned value) or skipped by swapping with the next pending block; activity 70 stays and every plan has its planning block; a block is done when its `progress_point_id` is set, no status column; blocks have `updated_at`; no indexes; MCP tools: create_plan, get_plan, list_plans, edit_plan, add_plan_blocks, edit_plan_block, delete_plan_block, mark_plan_block_done, delete_plan (MCP Tools, Overview); marking done = creating the point + `UpdatePlanBlock`, no dedicated repository method; web pages `GET /web/plan/eink`, `GET /web/plan` and its done / skip forms, diary and idea forms posting to the existing routes with `return_to`, `AchievementFilter.ActivityIDs`, profile setting `diary_activity_id` (HTTP Handlers, Configuration, Overview); E2E tests in `tests/planning_test.go` and `tests/planning_web_test.go` (E2E Tests); the follow-ups section removed once «Ритуалы и процесс», «Механика системы» and the MCP instructions were updated

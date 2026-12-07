@@ -186,7 +186,7 @@ func (r *repository) TruncateUserData(ctx context.Context, userID int64) error {
 		return err
 	}
 
-	for _, table := range []string{"oauth_code", "oauth_refresh_token"} {
+	for _, table := range []string{"oauth_code", "oauth_refresh_token", "user_keys"} {
 		if _, err := r.db.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {
 			return err
 		}

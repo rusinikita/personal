@@ -44,6 +44,10 @@ func InitializeAuth() {
 	}
 	jwtSecret = []byte(jwtSecretEnv)
 
+	if err := InitializeScreenKeys(os.Getenv("SCREEN_KEY_ALPHABET")); err != nil {
+		log.Fatal(err)
+	}
+
 	staticClient, err := LoadStaticClient()
 	if err != nil {
 		log.Fatalf("static OAuth client: %v", err)

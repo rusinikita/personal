@@ -58,6 +58,7 @@ func (s *IntegrationTestSuite) newOAuthFixture(userID int64) *oauthFixture {
 	t := s.T()
 	s.createLoginUser(userID, "alice", "s3cret")
 	t.Setenv("JWT_SECRET", oauthJWTSecret)
+	t.Setenv("SCREEN_KEY_ALPHABET", testScreenKeyAlphabet)
 	t.Setenv("BASE_URL", oauthBaseURL)
 	t.Setenv("OAUTH_CLIENT_ID", "")
 	t.Setenv("OAUTH_CLIENT_SECRET", "")

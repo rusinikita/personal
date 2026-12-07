@@ -458,14 +458,14 @@ Read-mostly, single page, built on the shared `action/webui` design system (see 
 The one write route among the `/web/*` dashboards — every other one (Money, Progress browse, Workouts) is strictly read-only/GET-only, see `money-spec.md`/`workout-spec.md` — the web equivalent of the `refresh_achievements` MCP tool with no `achievement_id` (refreshes every active achievement owned by the user). Takes no body/params — the "Refresh" button on `/web/achievements` is the only caller. On success, redirects (`302`) back to `GET /web/achievements`, so the page reloads showing the freshly recomputed values.
 
 ### GET /web/achievements/eink
-**Auth**: none — unauthenticated, same as `GET /web/progress` (see `progress-spec.md`)
+**Auth**: screen key (`?key=`, `ScreenMiddleware` in `auth-spec.md`), `401` without it
 
 Purpose-built fixed-viewport (`100vw`/`100vh`), black-and-white, monospace screenshot page for a physical e-ink display, mirroring `action/progress/dashboard_web.go`'s `/web/progress`. Content is just the active-achievements tile grid — `BuildAchievementTiles(ctx, db, userID, now, types=nil)` (grouped by category) + `webui.RenderAchievementTiles`, restyled black-and-white by `action/achievements`' own inline CSS (same `webui-achievement-tile*` classes, no shared design-system stylesheet) — no Refresh form, no past/completed table. Tuned for its own low card count rather than reusing `/web/progress`'s dense sizing: larger name/label/deadline font sizes than the shared design system's default, and rounded card corners (`border-radius`) instead of the sharp `border: 1px solid #000` a dense multi-row layout called for.
 
 ### GET /web/goals/eink (legacy redirect)
 **Auth**: none
 
-Pre-rename URL of the e-ink page, kept because a physical display is configured with it: `301` to `/web/achievements/eink`, query string preserved (`achievements.LegacyEinkRedirectWebHandler`).
+Pre-rename URL of the e-ink page, kept because a physical display is configured with it: `301` to `/web/achievements/eink`, query string (and so the screen key) preserved (`achievements.LegacyEinkRedirectWebHandler`).
 
 ### Embedded achievement tiles on Money, Progress browse, and Workouts
 Each of `GET /web/money`, `GET /web/progress/browse`, and `GET /web/workouts` (see `money-spec.md`, `progress-spec.md`, `workout-spec.md`) calls `BuildAchievementTiles` with its own domain's `types` and embeds the resulting `webui.RenderAchievementTiles` fragment on its existing page — no new route. `EmptyMessage` is left unset on all three, so a domain with no achievements of its own renders no achievements section at all rather than an empty grid.
@@ -499,7 +499,7 @@ In `tests/achievements_dashboard_web_test.go`:
 
 - `TestAchievementsDashboard_*`: active achievements show as tiles; empty state; past achievements listed in table, not as tiles; sorted by category then ID; drill down links
 - `TestAchievementsRefresh_*`: recomputes active achievements and redirects
-- `TestAchievementsEink_*`: active achievements show as tiles, no refresh form or past table; sorted by category then ID; bigger text and rounded corners; empty state; legacy goals URL redirects
+- `TestAchievementsEink_*` (opened with the user's screen key): active achievements show as tiles, no refresh form or past table; sorted by category then ID; bigger text and rounded corners; empty state; legacy goals URL redirects
 - `TestMoneyDashboard_*`: embeds own achievement tiles; no achievements means no achievement tiles section
 - `TestWorkoutsDashboard_*`: embeds own achievement tiles, including exercise reps at weight
 - `TestProgressBrowse_*`: embeds own achievement tiles, including step execution count
@@ -510,6 +510,7 @@ In `tests/progress_steps_test.go`:
 
 ## Changelog
 
+- **07-12-26** — `GET /web/achievements/eink` opens with a screen key instead of being unauthenticated (HTTP Handlers, E2E Tests)
 - **28-11-26** — achievement limit enforced on every write that makes an achievement count toward it (`create_achievement`, `update_achievement` reopening an expired one), through one shared `checkAchievementLimit`; the limit comes from profile settings (Overview, Go Code Structure, MCP Tools, E2E Tests)
 - **18-11-26** — dropped the per-type CHECKs (type list, links, details scope) that duplicated the Go validation; only `check_target_value` and `check_achievement_period` stay (Database Schema, Go Code Structure)
 - **18-11-26** — two new types: `exercise_reps_at_weight` (e.g. bench 80kg × 8, progress in reps) and `step_execution_count` (executions of a repeatable step); new `step_id` column and `details.weight_kg`; `delete_step` blocked while referenced (Overview, Architecture Diagrams, Database Schema, Go Code Structure, MCP Tools, HTTP Handlers, E2E Tests)

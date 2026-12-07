@@ -40,7 +40,6 @@ func (s *IntegrationTestSuite) achievementsDashboardRouter(ctx context.Context) 
 	})
 	r.GET("/web/achievements", achievements.DashboardWebHandler)
 	r.POST("/web/achievements/refresh", achievements.RefreshWebHandler)
-	r.GET("/web/achievements/eink", achievements.EinkDashboardWebHandler)
 	r.GET("/web/goals/eink", achievements.LegacyEinkRedirectWebHandler)
 	return r
 }
@@ -211,8 +210,8 @@ func (s *IntegrationTestSuite) TestAchievementsEink_ActiveAchievementsShowAsTile
 	})
 	require.NoError(s.T(), err)
 
-	r := s.achievementsDashboardRouter(ctx)
-	req := httptest.NewRequest(http.MethodGet, "/web/achievements/eink", nil)
+	r := s.screenRouter()
+	req := httptest.NewRequest(http.MethodGet, "/web/achievements/eink?key="+s.screenKey(ctx), nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -243,8 +242,8 @@ func (s *IntegrationTestSuite) TestAchievementsEink_SortedByCategoryThenID() {
 	_, _, err = achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{Name: "Meditate 30x", AchievementType: "activity_occurrence_count", TargetValue: 30, ActivityID: &activityID})
 	require.NoError(s.T(), err)
 
-	r := s.achievementsDashboardRouter(ctx)
-	req := httptest.NewRequest(http.MethodGet, "/web/achievements/eink", nil)
+	r := s.screenRouter()
+	req := httptest.NewRequest(http.MethodGet, "/web/achievements/eink?key="+s.screenKey(ctx), nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -261,8 +260,8 @@ func (s *IntegrationTestSuite) TestAchievementsEink_SortedByCategoryThenID() {
 }
 
 func (s *IntegrationTestSuite) TestAchievementsEink_BiggerTextAndRoundedCorners() {
-	r := s.achievementsDashboardRouter(s.Context())
-	req := httptest.NewRequest(http.MethodGet, "/web/achievements/eink", nil)
+	r := s.screenRouter()
+	req := httptest.NewRequest(http.MethodGet, "/web/achievements/eink?key="+s.screenKey(s.Context()), nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -275,8 +274,8 @@ func (s *IntegrationTestSuite) TestAchievementsEink_BiggerTextAndRoundedCorners(
 }
 
 func (s *IntegrationTestSuite) TestAchievementsEink_EmptyState() {
-	r := s.achievementsDashboardRouter(s.Context())
-	req := httptest.NewRequest(http.MethodGet, "/web/achievements/eink", nil)
+	r := s.screenRouter()
+	req := httptest.NewRequest(http.MethodGet, "/web/achievements/eink?key="+s.screenKey(s.Context()), nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 

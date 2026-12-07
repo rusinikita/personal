@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"personal/action/webui"
 	"personal/domain"
 	"personal/gateways"
 )
@@ -394,8 +395,8 @@ func DashboardWebHandler(c *gin.Context) {
 		return
 	}
 
-	// Построить данные из БД
-	data, err := buildDashboardDataFromDB(ctx, db)
+	// Построить данные из БД; пользователь — из ключа экрана (ScreenMiddleware)
+	data, err := buildDashboardDataFromDB(gateways.WithUserID(ctx, webui.CurrentUserID(c)), db)
 	if err != nil {
 		c.String(500, "Failed to build dashboard data: %v", err)
 		return
@@ -575,11 +576,7 @@ func buildActivityProgressCells(activity domain.Activity, allProgress []domain.A
 
 // buildDashboardDataFromDB - главная функция построения данных из БД
 func buildDashboardDataFromDB(ctx context.Context, db gateways.DB) (DashboardData, error) {
-	// Получить userID из контекста, если есть, иначе использовать 1 (для личного дашборда)
 	userID := gateways.UserIDFromContext(ctx)
-	if userID == 0 {
-		userID = 1 // fallback для личного дашборда
-	}
 
 	// Шаг 1: Получить топ-5 активностей
 	activities, err := db.ListActivities(ctx, domain.ActivityFilter{

@@ -219,6 +219,11 @@ type DB interface {
 	// DeleteExpiredOAuthState removes expired codes and refresh tokens.
 	DeleteExpiredOAuthState(ctx context.Context) error
 
+	// GetUserKey returns the user's screen key; nil when the user has none.
+	GetUserKey(ctx context.Context, userID int64) (*domain.UserKey, error)
+	// ReplaceUserKey deletes the user's key, if any, and inserts the given one, in one transaction.
+	ReplaceUserKey(ctx context.Context, key domain.UserKey) error
+
 	// Users (see docs/functions/profile-spec.md)
 	CreateUser(ctx context.Context, user *domain.User) error                     // tests only: seeds users; the app never creates users
 	GetUser(ctx context.Context, filter domain.UserFilter) (*domain.User, error) // by ID or by Name (exactly one set); nil when not found

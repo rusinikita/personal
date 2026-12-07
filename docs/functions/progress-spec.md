@@ -492,7 +492,7 @@ Lists steps, each with its activity's name, optionally filtered to one activity_
 ## HTTP Handlers
 
 ### GET /web/progress
-Renders a read-only dashboard of all activities with recent progress, staleness indicators, and trend summaries. Protected by the same auth middleware as other `/web/*` routes. Purpose-built fixed-viewport/B&W/top-5-only screenshot page (`dashboard_web.go`) — untouched by the browse view below.
+Renders a read-only dashboard of all activities with recent progress, staleness indicators, and trend summaries. **Auth**: screen key (`?key=`, `ScreenMiddleware` in `auth-spec.md`), `401` without it; the handler's own fallback to user 1 is removed. Purpose-built fixed-viewport/B&W/top-5-only screenshot page (`dashboard_web.go`) — untouched by the browse view below.
 
 ### GET /web/progress/browse
 New free-scrolling, full-color browse page built on the `action/webui` design system. Shows an activity achievement tile grid above the lists, then **one unpaginated table** covering all active activities, grouped into 4 sections by `progress_type` via heading rows, in fixed order — Habit, Promise, Project, Mood — columns Name, Life parts, Description, Frequency, Last update (no Type column, redundant with the heading rows); a type with no active activities still renders its heading row with no rows under it. Each (active) activity's open steps (`status=active`) are shown compact under its name within the Name/Description cell — this section only lists active activities to begin with, so steps naturally never show for a paused/finished/dropped activity. Each row's "Life parts" cell shows one tag per `LifePartIDs` entry (name + hover tooltip showing the life part's description); an activity with no life parts gets an empty cell there. Links to the paused/finished/future lists (`browseCrossLinks`: Active · Finished · Future · Paused) and to each activity's drill-down. Protected by `WebMiddleware` like every other `/web/*` route.
@@ -783,7 +783,7 @@ In `tests/progress_browse_web_test.go`:
 
 In `tests/progress_dashboard_test.go`:
 
-- `TestProgressDashboard_*`: rendering; content validation
+- `TestProgressDashboard_*` (opened with the user's screen key): rendering; content validation
 
 In `tests/progress_search_notes_test.go`:
 
@@ -818,6 +818,7 @@ In `tests/progress_test.go`:
 
 ## Changelog
 
+- **07-12-26** — `GET /web/progress` opens with a screen key, its fallback to user 1 removed (HTTP Handlers, E2E Tests)
 - **28-11-26** — WIP limit enforced on every write that makes an activity count toward it (`create_activity`, `edit_activity` on status and progress_type), through one shared `checkActivityLimits`; limits and exemptions come from profile settings (Overview, Go Code Structure, MCP Tools, E2E Tests)
 - **03-10-26** — migrated to the new spec template: removed Best Practices Applied and the sequence diagrams together with every reference to them; added E2E Tests; added Changelog (Architecture Diagrams, E2E Tests, Changelog)
 - **29-09-26** — `create_step` accepts an optional `created_by_progress_point_id` (Architecture Diagrams, Go Code Structure, MCP Tools)

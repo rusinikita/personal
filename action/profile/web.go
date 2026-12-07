@@ -1,5 +1,6 @@
-// Package profile's web page: GET /web/profile shows the settings form,
-// POST /web/profile saves it through the same path as edit_profile.
+// Package profile's web page: GET /web/profile shows the settings form and
+// the screen links, POST /web/profile saves the form through the same path
+// as edit_profile, POST /web/profile/screen-key replaces the screen key.
 package profile
 
 import (
@@ -11,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"personal/action/auth"
 	"personal/action/webui"
 	"personal/gateways"
 )
@@ -46,9 +48,10 @@ type settingField struct {
 }
 
 type profileFormData struct {
-	Name   string
-	Fields []settingField
-	Error  string
+	Name        string
+	Fields      []settingField
+	Error       string
+	ScreenLinks []string
 }
 
 const profileFormSrc = `<p>Logged in as <strong>{{.Name}}</strong></p>
@@ -70,7 +73,16 @@ const profileFormSrc = `<p>Logged in as <strong>{{.Name}}</strong></p>
 <small>Default: {{.Default}}</small>
 {{end}}</label>
 {{end}}<button type="submit">Save</button>
-</form>`
+</form>
+<h2>Ссылки для экранов</h2>
+<form method="POST" action="/web/profile/screen-key">
+{{if .ScreenLinks}}<ul>
+{{range .ScreenLinks}}<li><a href="{{.}}">{{.}}</a></li>
+{{end}}</ul>
+<p><small>Новый ключ заменит текущий: старые ссылки перестанут работать.</small></p>
+<button type="submit">Новый ключ</button>
+{{else}}<button type="submit">Создать ссылки</button>
+{{end}}</form>`
 
 var profileFormTemplate = template.Must(template.New("profileForm").Parse(profileFormSrc))
 
@@ -133,6 +145,22 @@ func SaveProfileWebHandler(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, "/web/profile")
 }
 
+// NewScreenKeyWebHandler handles POST /web/profile/screen-key: replaces the
+// user's screen key with a new one, then 303 back to GET /web/profile.
+func NewScreenKeyWebHandler(c *gin.Context) {
+	ctx := c.Request.Context()
+	db := gateways.DBFromContext(ctx)
+	if db == nil {
+		c.String(http.StatusInternalServerError, "Database not available")
+		return
+	}
+	if _, err := auth.NewScreenKey(ctx, db, webui.CurrentUserID(c)); err != nil {
+		c.String(http.StatusInternalServerError, "Failed to make screen key: %v", err)
+		return
+	}
+	c.Redirect(http.StatusSeeOther, "/web/profile")
+}
+
 // renderProfilePage shows the stored settings, or the posted values when
 // re-rendering after an error.
 func renderProfilePage(c *gin.Context, posted map[string][]string, formError string) {
@@ -162,6 +190,21 @@ func renderProfilePage(c *gin.Context, posted map[string][]string, formError str
 	}
 
 	data := profileFormData{Name: profile.Name, Error: formError}
+	screenKey, err := db.GetUserKey(ctx, userID)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "Failed to load screen key: %v", err)
+		return
+	}
+	if screenKey != nil {
+		encoded, err := auth.EncodeScreenKey(*screenKey)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "Failed to encode screen key: %v", err)
+			return
+		}
+		for _, page := range auth.ScreenPages {
+			data.ScreenLinks = append(data.ScreenLinks, auth.BaseAuthURL+page+"?key="+encoded)
+		}
+	}
 	for _, sv := range profile.Settings {
 		s, _ := findSetting(sv.Key)
 		field := settingField{

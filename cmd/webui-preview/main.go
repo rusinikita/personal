@@ -50,6 +50,7 @@ func main() {
 
 	os.Setenv("BASE_URL", "http://localhost:"+port)
 	os.Setenv("JWT_SECRET", "webui-preview")
+	os.Setenv("SCREEN_KEY_ALPHABET", "Qa7Wb1EcRd2TfYg3UhIj4OkPl5ZmXn6CoVpB8qNrMs9LtKuJ0vHwGxFyDzSiAe")
 	auth.InitializeAuth()
 
 	ctx := context.Background()

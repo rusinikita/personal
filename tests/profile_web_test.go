@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -32,7 +33,73 @@ func (s *IntegrationTestSuite) profileRouter(ctx context.Context) *gin.Engine {
 	})
 	r.GET("/web/profile", profile.ProfileWebHandler)
 	r.POST("/web/profile", profile.SaveProfileWebHandler)
+	r.POST("/web/profile/screen-key", profile.NewScreenKeyWebHandler)
 	return r
+}
+
+// screenLinkKey returns the ?key= value of the /web/plan/eink link on the profile page.
+func screenLinkKey(body string) string {
+	m := regexp.MustCompile(`href="[^"]*/web/plan/eink\?key=([0-9A-Za-z]+)"`).FindStringSubmatch(body)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+func (s *IntegrationTestSuite) TestProfileWeb_ScreenKey() {
+	ctx := s.Context()
+	s.createProfileUser(ctx)
+	other := s.otherUserContext(ctx)
+	otherKey := s.screenKey(other)
+	r := s.profileRouter(ctx)
+	screens := s.screenRouter()
+	s.createPlan(ctx, "Мой фокус", time.Now().AddDate(0, 0, 7).Format(time.RFC3339),
+		planBlock(s.planActivity(ctx, "Греческий"), "Карточки", "vital"))
+
+	get := func() string {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/web/profile", nil))
+		s.Require().Equal(http.StatusOK, w.Code)
+		return w.Body.String()
+	}
+	newKey := func() {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/web/profile/screen-key", nil))
+		s.Require().Equal(http.StatusSeeOther, w.Code)
+		s.Equal("/web/profile", w.Header().Get("Location"))
+	}
+
+	s.Run("no key: only the create button, no links", func() {
+		body := get()
+		s.Contains(body, "Создать ссылки")
+		s.NotContains(body, "?key=")
+	})
+
+	var firstKey string
+	s.Run("create: three links with a key that opens the plan screen", func() {
+		newKey()
+		body := get()
+		s.Contains(body, "Новый ключ")
+		for _, page := range []string{"/web/plan/eink?key=", "/web/achievements/eink?key=", "/web/progress?key="} {
+			s.Contains(body, page)
+		}
+		firstKey = screenLinkKey(body)
+		s.Require().NotEmpty(firstKey)
+		w := serve(screens, http.MethodGet, "/web/plan/eink?key="+firstKey, nil)
+		s.Equal(http.StatusOK, w.Code)
+		s.Contains(w.Body.String(), "Мой фокус")
+	})
+
+	s.Run("new key: the old link gets 401, one row, the other user's key untouched", func() {
+		newKey()
+		second := screenLinkKey(get())
+		s.Require().NotEmpty(second)
+		s.NotEqual(firstKey, second)
+		s.Equal(http.StatusUnauthorized, serve(screens, http.MethodGet, "/web/plan/eink?key="+firstKey, nil).Code)
+		s.Equal(http.StatusOK, serve(screens, http.MethodGet, "/web/plan/eink?key="+second, nil).Code)
+		s.assertOneUserKey(ctx)
+		s.Equal(http.StatusOK, serve(screens, http.MethodGet, "/web/plan/eink?key="+otherKey, nil).Code)
+	})
 }
 
 func (s *IntegrationTestSuite) TestProfileWeb() {

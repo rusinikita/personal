@@ -22,25 +22,21 @@ import (
 	"personal/gateways"
 )
 
-// planRouter serves the plan routes for the user of ctx; withUser false
-// leaves the request without a user, like the unauthenticated e-ink page.
-func (s *IntegrationTestSuite) planRouter(ctx context.Context, withUser bool) *gin.Engine {
+// planRouter serves the tablet plan routes for the user of ctx.
+func (s *IntegrationTestSuite) planRouter(ctx context.Context) *gin.Engine {
 	userID := gateways.UserIDFromContext(ctx)
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		reqCtx := gateways.WithDB(c.Request.Context(), s.Repo())
-		if withUser {
-			reqCtx = gateways.WithUserID(reqCtx, userID)
-		}
+		reqCtx = gateways.WithUserID(reqCtx, userID)
 		c.Request = c.Request.WithContext(reqCtx)
 		c.Next()
 	})
 	r.GET("/web/plan", planning.PlanWebHandler)
 	r.POST("/web/plan/blocks/:id/done", planning.PlanBlockDoneWebHandler)
 	r.POST("/web/plan/blocks/:id/skip", planning.PlanBlockSkipWebHandler)
-	r.GET("/web/plan/eink", planning.EinkWebHandler)
 	return r
 }
 
@@ -65,25 +61,16 @@ func (s *IntegrationTestSuite) planDay(t time.Time) string {
 	return [...]string{"вс", "пн", "вт", "ср", "чт", "пт", "сб"}[t.Weekday()] + " " + t.Format("02.01")
 }
 
-// einkContext is the default user the unauthenticated e-ink page falls back to.
-func (s *IntegrationTestSuite) einkContext() context.Context {
-	ctx := gateways.WithUserID(s.Context(), 1)
-	require.NoError(s.T(), s.dbMaintainer.TruncateUserData(context.Background(), 1))
-	s.T().Cleanup(func() {
-		require.NoError(s.T(), s.dbMaintainer.TruncateUserData(context.Background(), 1))
-	})
-	return ctx
-}
-
 func (s *IntegrationTestSuite) TestPlanEinkWeb() {
-	ctx := s.einkContext()
-	r := s.planRouter(ctx, false)
+	ctx := s.Context()
+	r := s.screenRouter()
+	eink := "/web/plan/eink?key=" + s.screenKey(ctx)
 	greek := s.planActivity(ctx, "Греческий")
 	step := s.planStep(ctx, greek, "Разговорный клуб", "repeatable")
 	now := time.Now().UTC()
 
 	s.Run("no plans", func() {
-		w := serve(r, http.MethodGet, "/web/plan/eink", nil)
+		w := serve(r, http.MethodGet, eink, nil)
 		require.Equal(s.T(), http.StatusOK, w.Code)
 		assert.Contains(s.T(), w.Body.String(), "Плана нет")
 	})
@@ -95,7 +82,7 @@ func (s *IntegrationTestSuite) TestPlanEinkWeb() {
 			domain.PlanBlock{ActivityID: greek, Title: "Несделанный опциональный", Priority: domain.PlanBlockPriorityOptional},
 		)
 
-		html := serve(r, http.MethodGet, "/web/plan/eink", nil).Body.String()
+		html := serve(r, http.MethodGet, eink, nil).Body.String()
 		assert.Contains(s.T(), html, "План истёк "+s.planDay(ended)+" — подведи итоги и запланируй")
 		assert.Contains(s.T(), html, "Прошлый фокус")
 		assert.Contains(s.T(), html, "Несделанный важный · vital")
@@ -117,7 +104,7 @@ func (s *IntegrationTestSuite) TestPlanEinkWeb() {
 	s.Run("shows the focus, the current block, the next 3 and the blocks left", func() {
 		s.markDone(ctx, plan.Blocks[0].ID)
 
-		w := serve(r, http.MethodGet, "/web/plan/eink", nil)
+		w := serve(r, http.MethodGet, eink, nil)
 		require.Equal(s.T(), http.StatusOK, w.Code)
 		html := w.Body.String()
 		assert.Contains(s.T(), html, "Сдать доклад")
@@ -138,7 +125,7 @@ func (s *IntegrationTestSuite) TestPlanEinkWeb() {
 			s.markDone(ctx, b.ID)
 		}
 
-		html := serve(r, http.MethodGet, "/web/plan/eink", nil).Body.String()
+		html := serve(r, http.MethodGet, eink, nil).Body.String()
 		assert.Contains(s.T(), html, "Все блоки сделаны")
 		assert.Contains(s.T(), html, "vital: осталось 0 из 2")
 	})
@@ -146,7 +133,7 @@ func (s *IntegrationTestSuite) TestPlanEinkWeb() {
 
 func (s *IntegrationTestSuite) TestPlanWeb() {
 	ctx := s.Context()
-	r := s.planRouter(ctx, true)
+	r := s.planRouter(ctx)
 	greek := s.planActivity(ctx, "Греческий")
 	talk := s.planActivity(ctx, "Доклад")
 	gym := s.planActivity(ctx, "Зал")
@@ -231,7 +218,7 @@ func (s *IntegrationTestSuite) TestPlanWeb() {
 
 	s.Run("another user's plan not shown", func() {
 		otherCtx := s.otherUserContext(ctx)
-		html := serve(s.planRouter(otherCtx, true), http.MethodGet, "/web/plan", nil).Body.String()
+		html := serve(s.planRouter(otherCtx), http.MethodGet, "/web/plan", nil).Body.String()
 		assert.Contains(s.T(), html, "Плана нет")
 		assert.NotContains(s.T(), html, "Сдать доклад")
 	})
@@ -242,7 +229,7 @@ func (s *IntegrationTestSuite) TestPlanWeb() {
 		s.seedEndedPlan(expiredCtx, "Прошлый фокус", now.AddDate(0, 0, -7), now.Add(-time.Hour),
 			domain.PlanBlock{ActivityID: s.planActivity(expiredCtx, "Активность"), Title: "Несделанный", Priority: domain.PlanBlockPriorityVital})
 
-		html := serve(s.planRouter(expiredCtx, true), http.MethodGet, "/web/plan", nil).Body.String()
+		html := serve(s.planRouter(expiredCtx), http.MethodGet, "/web/plan", nil).Body.String()
 		assert.Contains(s.T(), html, "План истёк — подведи итоги и запланируй")
 		assert.Contains(s.T(), html, "Несделанный")
 		assert.NotContains(s.T(), html, "/web/plan/blocks/")
@@ -252,7 +239,7 @@ func (s *IntegrationTestSuite) TestPlanWeb() {
 
 func (s *IntegrationTestSuite) TestPlanBlockDoneWeb() {
 	ctx := s.Context()
-	r := s.planRouter(ctx, true)
+	r := s.planRouter(ctx)
 	greek := s.planActivity(ctx, "Греческий")
 	plan := s.createPlan(ctx, "Фокус", inDays(7),
 		planBlock(greek, "Карточки", "vital"), planBlock(greek, "Клуб", "vital"), planBlock(greek, "Зал", "optional"))
@@ -295,7 +282,7 @@ func (s *IntegrationTestSuite) TestPlanBlockDoneWeb() {
 		assert.Equal(s.T(), http.StatusNotFound, serve(r, http.MethodPost, donePath(0), url.Values{}).Code)
 		assert.Equal(s.T(), http.StatusNotFound, serve(r, http.MethodPost, "/web/plan/blocks/abc/done", url.Values{}).Code)
 
-		other := s.planRouter(s.otherUserContext(ctx), true)
+		other := s.planRouter(s.otherUserContext(ctx))
 		assert.Equal(s.T(), http.StatusNotFound, serve(other, http.MethodPost, donePath(plan.Blocks[2].ID), url.Values{}).Code)
 		assert.Nil(s.T(), s.planBlocks(ctx, plan.ID)[2].ProgressPointID)
 	})
@@ -314,7 +301,7 @@ func (s *IntegrationTestSuite) TestPlanBlockDoneWeb() {
 
 func (s *IntegrationTestSuite) TestPlanBlockSkipWeb() {
 	ctx := s.Context()
-	r := s.planRouter(ctx, true)
+	r := s.planRouter(ctx)
 	greek := s.planActivity(ctx, "Греческий")
 	plan := s.createPlan(ctx, "Фокус", inDays(7),
 		planBlock(greek, "A", "vital"), planBlock(greek, "B", "vital"), planBlock(greek, "C", "vital"), planBlock(greek, "D", "vital"))
@@ -343,7 +330,7 @@ func (s *IntegrationTestSuite) TestPlanBlockSkipWeb() {
 	s.Run("unknown or another user's block is 404", func() {
 		assert.Equal(s.T(), http.StatusNotFound, serve(r, http.MethodPost, skipPath(0), url.Values{}).Code)
 
-		other := s.planRouter(s.otherUserContext(ctx), true)
+		other := s.planRouter(s.otherUserContext(ctx))
 		assert.Equal(s.T(), http.StatusNotFound, serve(other, http.MethodPost, skipPath(ids["C"]), url.Values{}).Code)
 		assert.Equal(s.T(), []string{"C", "B", "A", "D"}, blockTitles(s.planBlocks(ctx, plan.ID)))
 	})
