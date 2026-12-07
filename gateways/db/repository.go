@@ -168,7 +168,7 @@ func WriteMigrations(w io.Writer) error {
 
 func (r *repository) TruncateUserData(ctx context.Context, userID int64) error {
 	// plan_blocks reference activities, steps, ideas and activity_progress.
-	for _, table := range []string{"plan_blocks", "plans"} {
+	for _, table := range []string{"plan_blocks", "plans", "plan_block_types"} {
 		if _, err := r.db.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
@@ -1953,8 +1953,9 @@ func (r *repository) CreateProgress(ctx context.Context, progress *domain.Activi
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id`
 
-	now := time.Now()
-	progress.CreatedAt = now
+	// created_at is a TIMESTAMP without zone: store UTC, so a server outside
+	// UTC doesn't shift it (the plan lays done blocks out from it).
+	progress.CreatedAt = time.Now().UTC()
 
 	var id int64
 	err := r.db.QueryRow(ctx, query,

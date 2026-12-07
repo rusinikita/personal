@@ -23,7 +23,7 @@ import (
 )
 
 // ScreenPages are the paths a screen key opens, in the order the profile page lists them.
-var ScreenPages = []string{"/web/plan/eink", "/web/achievements/eink", "/web/progress"}
+var ScreenPages = []string{"/web/plan/eink", "/web/achievements/eink", "/web/progress", "/web/plan/feed.ics"}
 
 const screenKeyAlphabetChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 

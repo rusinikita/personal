@@ -16,7 +16,7 @@ var AddPlanBlocksMCPDefinition = mcp.Tool{
 	},
 	Description: `Append blocks to the end of the open plan's queue, in the given order.
 
-Each block has the same fields as in create_plan: activity_id, title, priority, optional step_id and idea_id.
+Each block has the same fields as in create_plan: activity_id, title, priority, optional type_id (omitted = the built-in «default» type: 60 min, any time of any day, at most 2 a day), step_id and idea_id.
 Every block is validated before anything is written. An ended plan fails.`,
 }
 

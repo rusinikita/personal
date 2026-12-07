@@ -1,6 +1,7 @@
 package tests
 
-// Covers GET /web/plan/eink, GET /web/plan and its done / skip forms from
+// Covers GET /web/plan/eink, GET /web/plan and its done / raise forms, the
+// calendar's done link and block page, and the block types page from
 // docs/functions/planning-spec.md.
 
 import (
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"personal/action/achievements"
+	"personal/action/auth"
 	"personal/action/planning"
 	"personal/domain"
 	"personal/gateways"
@@ -36,7 +38,13 @@ func (s *IntegrationTestSuite) planRouter(ctx context.Context) *gin.Engine {
 	})
 	r.GET("/web/plan", planning.PlanWebHandler)
 	r.POST("/web/plan/blocks/:id/done", planning.PlanBlockDoneWebHandler)
-	r.POST("/web/plan/blocks/:id/skip", planning.PlanBlockSkipWebHandler)
+	r.GET("/web/plan/blocks/:id/done", planning.PlanBlockDoneLinkWebHandler)
+	r.GET("/web/plan/blocks/:id", planning.PlanBlockPageWebHandler)
+	r.POST("/web/plan/blocks/:id/raise", planning.PlanBlockRaiseWebHandler)
+	r.GET("/web/plan/types", planning.PlanTypesWebHandler)
+	r.POST("/web/plan/types", planning.CreatePlanTypeWebHandler)
+	r.POST("/web/plan/types/:id", planning.SavePlanTypeWebHandler)
+	r.POST("/web/plan/types/:id/delete", planning.DeletePlanTypeWebHandler)
 	return r
 }
 
@@ -59,6 +67,30 @@ func (s *IntegrationTestSuite) planDay(t time.Time) string {
 	require.NoError(s.T(), err)
 	t = t.In(loc)
 	return [...]string{"вс", "пн", "вт", "ср", "чт", "пт", "сб"}[t.Weekday()] + " " + t.Format("02.01")
+}
+
+// planSlot is «пн 07.12, 18:00–18:45» for a block of get_plan, as the plan
+// pages show its slot.
+func (s *IntegrationTestSuite) planSlot(b planning.BlockResult) string {
+	require.NotEmpty(s.T(), b.StartsAt)
+	starts, err := time.Parse(time.RFC3339, b.StartsAt)
+	require.NoError(s.T(), err)
+	ends, err := time.Parse(time.RFC3339, b.EndsAt)
+	require.NoError(s.T(), err)
+	loc, err := time.LoadLocation("Asia/Nicosia")
+	require.NoError(s.T(), err)
+	return s.planDay(starts) + ", " + starts.In(loc).Format("15:04") + "–" + ends.In(loc).Format("15:04")
+}
+
+// shownBlocks are the blocks of the open plan as get_plan returns them now.
+func (s *IntegrationTestSuite) shownBlocks(ctx context.Context) map[string]planning.BlockResult {
+	_, out, err := planning.GetPlan(ctx, nil, planning.GetPlanInput{})
+	require.NoError(s.T(), err)
+	blocks := map[string]planning.BlockResult{}
+	for _, b := range out.Plan.Blocks {
+		blocks[b.Title] = b
+	}
+	return blocks
 }
 
 func (s *IntegrationTestSuite) TestPlanEinkWeb() {
@@ -111,9 +143,11 @@ func (s *IntegrationTestSuite) TestPlanEinkWeb() {
 		assert.Contains(s.T(), html, "до "+s.planDay(endsAt))
 		assert.Contains(s.T(), html, `<div class="current-title">Клуб</div>`)
 		assert.Contains(s.T(), html, "Греческий · Разговорный клуб · vital")
-		assert.Contains(s.T(), html, "<li>Слайды · important</li>")
-		assert.Contains(s.T(), html, "<li>Репетиция · important</li>")
-		assert.Contains(s.T(), html, "<li>Зал · optional</li>")
+		shown := s.shownBlocks(ctx)
+		assert.Contains(s.T(), html, `<div class="meta">Тип: день · `+s.planSlot(shown["Клуб"])+`</div>`, "the current block's type and slot")
+		assert.Contains(s.T(), html, "<li>"+s.planSlot(shown["Слайды"])+" · Слайды · important</li>")
+		assert.Contains(s.T(), html, "<li>"+s.planSlot(shown["Репетиция"])+" · Репетиция · important</li>")
+		assert.Contains(s.T(), html, "<li>"+s.planSlot(shown["Зал"])+" · Зал · optional</li>")
 		assert.NotContains(s.T(), html, "Пятый в очереди")
 		assert.NotContains(s.T(), html, "Карточки")
 		assert.Contains(s.T(), html, "vital: осталось 1 из 2")
@@ -147,13 +181,21 @@ func (s *IntegrationTestSuite) TestPlanWeb() {
 		assert.Contains(s.T(), w.Body.String(), "Плана нет")
 	})
 
+	gymType := s.blockType(ctx, "зал", allDaySchedule())
+	closed := s.blockType(ctx, "закрыт", closedSchedule())
 	plan := s.createPlan(ctx, "Сдать доклад", inDays(7),
 		planBlock(greek, "Карточки", "vital"),
 		spike,
 		planBlock(talk, "Слайды", "important"),
+		withType(planBlock(greek, "Присед", "optional"), gymType),
+		withType(planBlock(greek, "Закрыт 1", "optional"), closed),
+		withType(planBlock(greek, "Закрыт 2", "optional"), closed),
 	)
+	untyped := &domain.PlanBlock{UserID: gateways.UserIDFromContext(ctx), PlanID: plan.ID, Position: 7, ActivityID: greek, Title: "Старый блок", Priority: domain.PlanBlockPriorityOptional}
+	_, err := s.Repo().CreatePlanBlock(ctx, untyped)
+	require.NoError(s.T(), err)
 
-	_, _, err := achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{
+	_, _, err = achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{
 		Name: "Греческий 30 раз", AchievementType: "activity_occurrence_count", TargetValue: 30, ActivityID: &greek,
 	})
 	require.NoError(s.T(), err)
@@ -176,26 +218,61 @@ func (s *IntegrationTestSuite) TestPlanWeb() {
 		assert.Contains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/done"><button type="submit">Выполнено</button>`, current))
 		assert.Contains(s.T(), html, "<summary>С комментарием</summary>")
 		assert.Contains(s.T(), html, `<option value="1" selected>`)
-		assert.Contains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/skip"`, current))
-		assert.Contains(s.T(), html, "Пропустить")
-		assert.Contains(s.T(), html, "Слайды")
+		shown := s.shownBlocks(ctx)
+		assert.Contains(s.T(), html, "<p>Тип: день · "+s.planSlot(shown["Спайк"])+"</p>", "the current block's type and slot")
+		assert.Contains(s.T(), html, "<td>"+s.planSlot(shown["Слайды"])+"</td><td>Слайды</td><td>Доклад</td><td><mark>день</mark></td><td>important</td>")
+		assert.Contains(s.T(), html, "<td>Старый блок</td><td>Греческий</td><td><mark>default</mark></td>", "an untyped block is laid out as default")
+		assert.NotContains(s.T(), html, "<h3>Без времени</h3>")
 		assert.Contains(s.T(), html, "<h3>Сделано</h3>")
 		assert.Contains(s.T(), html, "Карточки")
 		assert.Contains(s.T(), html, s.planDay(time.Now()))
+		assert.Contains(s.T(), html, `<a href="/web/plan/types">Типы блоков</a>`)
+		assert.NotContains(s.T(), html, "Пропустить")
+		assert.NotContains(s.T(), html, "/skip")
+		assert.NotContains(s.T(), html, "Конец плана", "everything fits before the plan's end")
+	})
+
+	s.Run("«↑» on pending blocks of active types except the first of each", func() {
+		html := serve(r, http.MethodGet, "/web/plan", nil).Body.String()
+		shown := s.shownBlocks(ctx)
+		assert.Contains(s.T(), html, "<p>Сейчас: <mark>")
+		assert.Contains(s.T(), html, "день 00:00–23:59")
+		assert.NotContains(s.T(), html, "закрыт 00:00")
+		assert.NotContains(s.T(), html, "<mark>закрыт</mark>")
+		assert.NotContains(s.T(), html, "Наверх")
+		assert.Contains(s.T(), html, ">↑</button>")
+		assert.NotContains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/raise"`, shown["Закрыт 2"].ID), "an inactive type")
+		assert.Contains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/raise"`, shown["Слайды"].ID))
+		assert.NotContains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/raise"`, shown["Присед"].ID), "the first of its type")
+		assert.NotContains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/raise"`, untyped.ID), "the only default block")
+		assert.NotContains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/raise"`, shown["Спайк"].ID), "the current block")
+	})
+
+	s.Run("?done= shows the banner of a done block", func() {
+		doneID := plan.Blocks[0].ID
+		html := serve(r, http.MethodGet, fmt.Sprintf("/web/plan?done=%d", doneID), nil).Body.String()
+		assert.Contains(s.T(), html, "✓ Выполнено: Карточки")
+		assert.Contains(s.T(), html, "Значение: &#43;1")
+		assert.NotContains(s.T(), html, "уже было выполнено")
+
+		html = serve(r, http.MethodGet, fmt.Sprintf("/web/plan?done=%d&earlier=1", doneID), nil).Body.String()
+		assert.Contains(s.T(), html, "уже было выполнено "+s.planDay(time.Now())+", ")
+
+		for _, target := range []string{
+			fmt.Sprintf("/web/plan?done=%d", plan.Blocks[2].ID),
+			"/web/plan?done=0",
+			"/web/plan?done=abc",
+		} {
+			assert.NotContains(s.T(), serve(r, http.MethodGet, target, nil).Body.String(), "✓ Выполнено", target)
+		}
+		other := s.planRouter(s.otherUserContext(ctx))
+		assert.NotContains(s.T(), serve(other, http.MethodGet, fmt.Sprintf("/web/plan?done=%d", doneID), nil).Body.String(), "✓ Выполнено")
 	})
 
 	s.Run("achievement tiles only for the plan's activities", func() {
 		html := serve(r, http.MethodGet, "/web/plan", nil).Body.String()
 		assert.Contains(s.T(), html, "Греческий 30 раз")
 		assert.NotContains(s.T(), html, "Зал 50 раз")
-	})
-
-	s.Run("no skip on the last pending block", func() {
-		s.markDone(ctx, plan.Blocks[1].ID)
-
-		html := serve(r, http.MethodGet, "/web/plan", nil).Body.String()
-		assert.Contains(s.T(), html, "<header><strong>Слайды</strong></header>")
-		assert.NotContains(s.T(), html, "Пропустить")
 	})
 
 	s.Run("the idea form posts to /web/ideas, no diary form without diary_activity_id", func() {
@@ -233,7 +310,6 @@ func (s *IntegrationTestSuite) TestPlanWeb() {
 		assert.Contains(s.T(), html, "План истёк — подведи итоги и запланируй")
 		assert.Contains(s.T(), html, "Несделанный")
 		assert.NotContains(s.T(), html, "/web/plan/blocks/")
-		assert.NotContains(s.T(), html, "Пропустить")
 	})
 }
 
@@ -248,7 +324,7 @@ func (s *IntegrationTestSuite) TestPlanBlockDoneWeb() {
 	s.Run("empty form: point +1 with note = title", func() {
 		w := serve(r, http.MethodPost, donePath(plan.Blocks[0].ID), url.Values{})
 		require.Equal(s.T(), http.StatusSeeOther, w.Code)
-		assert.Equal(s.T(), "/web/plan", w.Header().Get("Location"))
+		assert.Equal(s.T(), fmt.Sprintf("/web/plan?done=%d", plan.Blocks[0].ID), w.Header().Get("Location"))
 
 		block := s.planBlocks(ctx, plan.ID)[0]
 		require.NotNil(s.T(), block.ProgressPointID)
@@ -299,49 +375,321 @@ func (s *IntegrationTestSuite) TestPlanBlockDoneWeb() {
 	})
 }
 
-func (s *IntegrationTestSuite) TestPlanBlockSkipWeb() {
+func (s *IntegrationTestSuite) TestPlanBlockDoneLinkWeb() {
 	ctx := s.Context()
 	r := s.planRouter(ctx)
 	greek := s.planActivity(ctx, "Греческий")
 	plan := s.createPlan(ctx, "Фокус", inDays(7),
-		planBlock(greek, "A", "vital"), planBlock(greek, "B", "vital"), planBlock(greek, "C", "vital"), planBlock(greek, "D", "vital"))
+		planBlock(greek, "Карточки", "vital"), planBlock(greek, "Клуб", "vital"), planBlock(greek, "Зал", "optional"))
+	linkPath := func(id int64) string { return fmt.Sprintf("/web/plan/blocks/%d/done", id) }
+
+	s.Run("a pending block that isn't current: point +1 with note = title", func() {
+		w := serve(r, http.MethodGet, linkPath(plan.Blocks[1].ID), nil)
+		require.Equal(s.T(), http.StatusSeeOther, w.Code)
+		assert.Equal(s.T(), fmt.Sprintf("/web/plan?done=%d", plan.Blocks[1].ID), w.Header().Get("Location"))
+
+		block := s.planBlocks(ctx, plan.ID)[1]
+		require.NotNil(s.T(), block.ProgressPointID)
+		point, err := s.Repo().GetProgress(ctx, *block.ProgressPointID, gateways.UserIDFromContext(ctx))
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), 1, point.Value)
+		assert.Equal(s.T(), "Клуб", point.Note)
+	})
+
+	s.Run("a second GET writes nothing and redirects with earlier=1", func() {
+		points := len(s.activityPoints(ctx, greek))
+		w := serve(r, http.MethodGet, linkPath(plan.Blocks[1].ID), nil)
+		require.Equal(s.T(), http.StatusSeeOther, w.Code)
+		assert.Equal(s.T(), fmt.Sprintf("/web/plan?done=%d&earlier=1", plan.Blocks[1].ID), w.Header().Get("Location"))
+		assert.Len(s.T(), s.activityPoints(ctx, greek), points)
+	})
+
+	s.Run("unknown or another user's block is 404", func() {
+		assert.Equal(s.T(), http.StatusNotFound, serve(r, http.MethodGet, linkPath(0), nil).Code)
+		other := s.planRouter(s.otherUserContext(ctx))
+		assert.Equal(s.T(), http.StatusNotFound, serve(other, http.MethodGet, linkPath(plan.Blocks[2].ID), nil).Code)
+		assert.Nil(s.T(), s.planBlocks(ctx, plan.ID)[2].ProgressPointID)
+	})
+
+	s.Run("an ended plan: the plan page with an error, nothing written", func() {
+		s.createPlan(ctx, "Следующий", inDays(7), planBlock(greek, "Новый", "vital"))
+		points := len(s.activityPoints(ctx, greek))
+
+		w := serve(r, http.MethodGet, linkPath(plan.Blocks[2].ID), nil)
+		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
+		assert.Contains(s.T(), w.Body.String(), "plan that has ended")
+		assert.Len(s.T(), s.activityPoints(ctx, greek), points)
+	})
+}
+
+func (s *IntegrationTestSuite) TestPlanBlockDoneLinkWeb_NoSession() {
+	s.setupWebSessionAuth(s.UserID())
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/web/plan/blocks/:id/done", auth.WebMiddleware(), planning.PlanBlockDoneLinkWebHandler)
+
+	w := serve(r, http.MethodGet, "/web/plan/blocks/42/done", nil)
+	require.Equal(s.T(), http.StatusFound, w.Code)
+	loc, err := url.Parse(w.Header().Get("Location"))
+	require.NoError(s.T(), err)
+	assert.Equal(s.T(), "/web/login", loc.Path)
+	assert.Equal(s.T(), "/web/plan/blocks/42/done", loc.Query().Get("redirect"))
+}
+
+func (s *IntegrationTestSuite) TestPlanBlockPageWeb() {
+	ctx := s.Context()
+	r := s.planRouter(ctx)
+	greek := s.planActivity(ctx, "Греческий")
+	plan := s.createPlan(ctx, "Фокус", inDays(7),
+		planBlock(greek, "Карточки", "vital"), planBlock(greek, "Клуб", "important"), planBlock(greek, "Зал", "optional"))
+	pagePath := func(id int64) string { return fmt.Sprintf("/web/plan/blocks/%d", id) }
+
+	s.Run("shows the block and the form posting to done", func() {
+		w := serve(r, http.MethodGet, pagePath(plan.Blocks[1].ID), nil)
+		require.Equal(s.T(), http.StatusOK, w.Code)
+		html := w.Body.String()
+		assert.Contains(s.T(), html, "<header><strong>Клуб</strong></header>")
+		assert.Contains(s.T(), html, "Греческий · important")
+		assert.Contains(s.T(), html, "Тип: день · "+s.planSlot(s.shownBlocks(ctx)["Клуб"]))
+		assert.Contains(s.T(), html, fmt.Sprintf(`<form method="POST" action="/web/plan/blocks/%d/done">`, plan.Blocks[1].ID))
+		assert.Contains(s.T(), html, `<input type="hidden" name="from" value="block">`)
+		assert.Contains(s.T(), html, `name="comment"`)
+	})
+
+	s.Run("posting a comment and value 2 saves the point", func() {
+		w := serve(r, http.MethodPost, pagePath(plan.Blocks[1].ID)+"/done", url.Values{"comment": {"Говорил"}, "value": {"2"}, "from": {"block"}})
+		require.Equal(s.T(), http.StatusSeeOther, w.Code)
+		assert.Equal(s.T(), fmt.Sprintf("/web/plan?done=%d", plan.Blocks[1].ID), w.Header().Get("Location"))
+
+		block := s.planBlocks(ctx, plan.ID)[1]
+		require.NotNil(s.T(), block.ProgressPointID)
+		point, err := s.Repo().GetProgress(ctx, *block.ProgressPointID, gateways.UserIDFromContext(ctx))
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), 2, point.Value)
+		assert.Equal(s.T(), "Клуб\n\nГоворил", point.Note)
+	})
+
+	s.Run("an error re-renders the block page", func() {
+		w := serve(r, http.MethodPost, pagePath(plan.Blocks[2].ID)+"/done", url.Values{"value": {"abc"}, "from": {"block"}})
+		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
+		assert.Contains(s.T(), w.Body.String(), "value must be a number")
+		assert.Contains(s.T(), w.Body.String(), "<header><strong>Зал</strong></header>")
+	})
+
+	s.Run("a done block shows «уже выполнено» and no form", func() {
+		html := serve(r, http.MethodGet, pagePath(plan.Blocks[1].ID), nil).Body.String()
+		assert.Contains(s.T(), html, "✓ уже выполнено "+s.planDay(time.Now()))
+		assert.NotContains(s.T(), html, `name="comment"`)
+	})
+
+	s.Run("unknown or another user's block is 404", func() {
+		assert.Equal(s.T(), http.StatusNotFound, serve(r, http.MethodGet, pagePath(0), nil).Code)
+		other := s.planRouter(s.otherUserContext(ctx))
+		assert.Equal(s.T(), http.StatusNotFound, serve(other, http.MethodGet, pagePath(plan.Blocks[0].ID), nil).Code)
+	})
+
+	s.Run("an ended plan shows no form", func() {
+		s.createPlan(ctx, "Следующий", inDays(7), planBlock(greek, "Новый", "vital"))
+		html := serve(r, http.MethodGet, pagePath(plan.Blocks[2].ID), nil).Body.String()
+		assert.Contains(s.T(), html, "План закончился")
+		assert.NotContains(s.T(), html, `name="comment"`)
+	})
+}
+
+func (s *IntegrationTestSuite) TestPlanBlockRaiseWeb() {
+	ctx := s.Context()
+	r := s.planRouter(ctx)
+	greek := s.planActivity(ctx, "Греческий")
+	other := s.blockType(ctx, "другой", allDaySchedule())
+	closed := s.blockType(ctx, "закрыт", closedSchedule())
+	plan := s.createPlan(ctx, "Фокус", inDays(7),
+		planBlock(greek, "A", "vital"), withType(planBlock(greek, "X", "vital"), other), planBlock(greek, "B", "vital"),
+		planBlock(greek, "C", "vital"), planBlock(greek, "D", "vital"),
+		withType(planBlock(greek, "K1", "vital"), closed), withType(planBlock(greek, "K2", "vital"), closed))
 	ids := map[string]int64{}
 	for _, b := range plan.Blocks {
 		ids[b.Title] = b.ID
 	}
-	skipPath := func(id int64) string { return fmt.Sprintf("/web/plan/blocks/%d/skip", id) }
+	untyped := &domain.PlanBlock{UserID: gateways.UserIDFromContext(ctx), PlanID: plan.ID, Position: 8, ActivityID: greek, Title: "U", Priority: domain.PlanBlockPriorityOptional}
+	_, err := s.Repo().CreatePlanBlock(ctx, untyped)
+	require.NoError(s.T(), err)
+	untyped2 := &domain.PlanBlock{UserID: gateways.UserIDFromContext(ctx), PlanID: plan.ID, Position: 9, ActivityID: greek, Title: "U2", Priority: domain.PlanBlockPriorityOptional}
+	_, err = s.Repo().CreatePlanBlock(ctx, untyped2)
+	require.NoError(s.T(), err)
+	raisePath := func(id int64) string { return fmt.Sprintf("/web/plan/blocks/%d/raise", id) }
 
-	s.Run("swaps with the next pending block, skipping done blocks between them", func() {
-		s.markDone(ctx, ids["B"])
+	s.Run("swaps positions and slots with the first pending block of its type", func() {
+		s.markDone(ctx, ids["A"])
+		before := s.shownBlocks(ctx)
 
-		w := serve(r, http.MethodPost, skipPath(ids["A"]), url.Values{})
+		w := serve(r, http.MethodPost, raisePath(ids["D"]), url.Values{})
 		require.Equal(s.T(), http.StatusSeeOther, w.Code)
 		assert.Equal(s.T(), "/web/plan", w.Header().Get("Location"))
-		assert.Equal(s.T(), []string{"C", "B", "A", "D"}, blockTitles(s.planBlocks(ctx, plan.ID)))
+		assert.Equal(s.T(), []string{"A", "X", "D", "C", "B", "K1", "K2", "U", "U2"}, blockTitles(s.planBlocks(ctx, plan.ID)))
+
+		after := s.shownBlocks(ctx)
+		assert.Equal(s.T(), before["B"].StartsAt, after["D"].StartsAt)
+		assert.Equal(s.T(), before["D"].StartsAt, after["B"].StartsAt)
+		assert.Equal(s.T(), before["X"].StartsAt, after["X"].StartsAt)
+		assert.Equal(s.T(), before["A"].StartsAt, after["A"].StartsAt)
 	})
 
-	s.Run("the last pending block re-renders with an error and changes nothing", func() {
-		w := serve(r, http.MethodPost, skipPath(ids["D"]), url.Values{})
-		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
-		assert.Contains(s.T(), w.Body.String(), "last pending block")
-		assert.Equal(s.T(), []string{"C", "B", "A", "D"}, blockTitles(s.planBlocks(ctx, plan.ID)))
+	cases := []struct {
+		name   string
+		id     int64
+		errMsg string
+	}{
+		{"the first pending block of its type", ids["D"], "already the first pending block"},
+		{"the only block of another type", ids["X"], "already the first pending block"},
+		{"the first pending default block", untyped.ID, "already the first pending block"},
+		{"a block of a type whose window isn't open", ids["K2"], "window of its type is closed now"},
+		{"a done block", ids["A"], "already done"},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			before := s.planBlocks(ctx, plan.ID)
+			w := serve(r, http.MethodPost, raisePath(tc.id), url.Values{})
+			assert.Equal(s.T(), http.StatusBadRequest, w.Code)
+			assert.Contains(s.T(), w.Body.String(), tc.errMsg)
+			assert.Equal(s.T(), before, s.planBlocks(ctx, plan.ID))
+		})
+	}
+
+	s.Run("an untyped block swaps with the first pending default block", func() {
+		before := s.shownBlocks(ctx)
+		w := serve(r, http.MethodPost, raisePath(untyped2.ID), url.Values{})
+		require.Equal(s.T(), http.StatusSeeOther, w.Code)
+		assert.Equal(s.T(), []string{"A", "X", "D", "C", "B", "K1", "K2", "U2", "U"}, blockTitles(s.planBlocks(ctx, plan.ID)))
+		after := s.shownBlocks(ctx)
+		assert.Equal(s.T(), before["U"].StartsAt, after["U2"].StartsAt)
 	})
 
-	s.Run("unknown or another user's block is 404", func() {
-		assert.Equal(s.T(), http.StatusNotFound, serve(r, http.MethodPost, skipPath(0), url.Values{}).Code)
-
-		other := s.planRouter(s.otherUserContext(ctx))
-		assert.Equal(s.T(), http.StatusNotFound, serve(other, http.MethodPost, skipPath(ids["C"]), url.Values{}).Code)
-		assert.Equal(s.T(), []string{"C", "B", "A", "D"}, blockTitles(s.planBlocks(ctx, plan.ID)))
+	s.Run("unknown or another user's block is 404, skip is gone", func() {
+		assert.Equal(s.T(), http.StatusNotFound, serve(r, http.MethodPost, raisePath(0), url.Values{}).Code)
+		otherRouter := s.planRouter(s.otherUserContext(ctx))
+		assert.Equal(s.T(), http.StatusNotFound, serve(otherRouter, http.MethodPost, raisePath(ids["C"]), url.Values{}).Code)
+		assert.Equal(s.T(), http.StatusNotFound, serve(r, http.MethodPost, fmt.Sprintf("/web/plan/blocks/%d/skip", ids["C"]), url.Values{}).Code)
 	})
 
 	s.Run("an ended plan re-renders with an error and changes nothing", func() {
 		s.createPlan(ctx, "Следующий", inDays(7), planBlock(greek, "Новый", "vital"))
+		before := s.planBlocks(ctx, plan.ID)
 
-		w := serve(r, http.MethodPost, skipPath(ids["C"]), url.Values{})
+		w := serve(r, http.MethodPost, raisePath(ids["C"]), url.Values{})
 		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
 		assert.Contains(s.T(), w.Body.String(), "plan that has ended")
-		assert.Equal(s.T(), []string{"C", "B", "A", "D"}, blockTitles(s.planBlocks(ctx, plan.ID)))
+		assert.Equal(s.T(), before, s.planBlocks(ctx, plan.ID))
+	})
+}
+
+func (s *IntegrationTestSuite) TestPlanTypesWeb() {
+	ctx := s.Context()
+	r := s.planRouter(ctx)
+	greek := s.planActivity(ctx, "Греческий")
+	limit := 3
+	quick := s.blockType(ctx, "quick", domain.PlanBlockSchedule{DurationMinutes: 15, Weekdays: []int{1, 2, 3, 4, 5}, WindowStart: "08:00", WindowEnd: "09:00", MaxPerDay: &limit})
+	s.createPlan(ctx, "Фокус", inDays(7), withType(planBlock(greek, "Звонок", "vital"), quick))
+	s.blockType(s.otherUserContext(ctx), "чужой тип", allDaySchedule())
+	stored := func() []domain.PlanBlockType {
+		types, err := s.Repo().ListPlanBlockTypes(ctx, gateways.UserIDFromContext(ctx))
+		require.NoError(s.T(), err)
+		return types
+	}
+	typeForm := func(name, duration string, days []string, start, end, limit string) url.Values {
+		return url.Values{"name": {name}, "duration_minutes": {duration}, "weekdays": days, "window_start": {start}, "window_end": {end}, "max_per_day": {limit}}
+	}
+
+	s.Run("lists the user's types with pending block counts", func() {
+		w := serve(r, http.MethodGet, "/web/plan/types", nil)
+		require.Equal(s.T(), http.StatusOK, w.Code)
+		html := w.Body.String()
+		assert.Contains(s.T(), html, "<header><strong>quick</strong> · в открытом плане: 1</header>")
+		assert.Contains(s.T(), html, fmt.Sprintf(`<form method="POST" action="/web/plan/types/%d">`, quick))
+		assert.Contains(s.T(), html, `<input type="checkbox" name="weekdays" value="5" checked> пт`)
+		assert.Contains(s.T(), html, `<input type="checkbox" name="weekdays" value="6"> сб`)
+		assert.Contains(s.T(), html, `<input type="time" name="window_start" value="08:00" required>`)
+		assert.Contains(s.T(), html, `<input type="number" name="max_per_day" value="3"`)
+		assert.Contains(s.T(), html, "Новый тип")
+		assert.NotContains(s.T(), html, "чужой тип")
 	})
 
+	s.Run("create", func() {
+		w := serve(r, http.MethodPost, "/web/plan/types", typeForm("personal", "45", []string{"2", "5", "6", "7"}, "18:00", "21:00", "1"))
+		require.Equal(s.T(), http.StatusSeeOther, w.Code)
+		assert.Equal(s.T(), "/web/plan/types", w.Header().Get("Location"))
+		types := stored()
+		require.Len(s.T(), types, 2)
+		assert.Equal(s.T(), "personal", types[0].Name)
+		assert.Equal(s.T(), []int{2, 5, 6, 7}, types[0].Schedule.Weekdays)
+		require.NotNil(s.T(), types[0].Schedule.MaxPerDay)
+	})
+
+	s.Run("save, an empty limit clears it", func() {
+		w := serve(r, http.MethodPost, fmt.Sprintf("/web/plan/types/%d", quick), typeForm("быстрые", "20", []string{"1", "3"}, "07:00", "09:00", ""))
+		require.Equal(s.T(), http.StatusSeeOther, w.Code)
+		var saved domain.PlanBlockType
+		for _, t := range stored() {
+			if t.ID == quick {
+				saved = t
+			}
+		}
+		assert.Equal(s.T(), "быстрые", saved.Name)
+		assert.Equal(s.T(), domain.PlanBlockSchedule{DurationMinutes: 20, Weekdays: []int{1, 3}, WindowStart: "07:00", WindowEnd: "09:00"}, saved.Schedule)
+	})
+
+	s.Run("an invalid form re-renders with an error and writes nothing", func() {
+		before := stored()
+		w := serve(r, http.MethodPost, "/web/plan/types", typeForm("x", "30", nil, "10:00", "11:00", ""))
+		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
+		assert.Contains(s.T(), w.Body.String(), "weekdays are required")
+		assert.Contains(s.T(), w.Body.String(), `<input type="text" name="name" value="x" required>`)
+
+		w = serve(r, http.MethodPost, fmt.Sprintf("/web/plan/types/%d", quick), typeForm("быстрые", "20", []string{"1"}, "09:00", "08:00", ""))
+		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
+		assert.Contains(s.T(), w.Body.String(), "window_end must be after window_start")
+		assert.Equal(s.T(), before, stored())
+	})
+
+	s.Run("deleting a type with pending blocks re-renders with an error", func() {
+		w := serve(r, http.MethodPost, fmt.Sprintf("/web/plan/types/%d/delete", quick), url.Values{})
+		assert.Equal(s.T(), http.StatusBadRequest, w.Code)
+		assert.Contains(s.T(), w.Body.String(), "has 1 pending blocks")
+		assert.Len(s.T(), stored(), 2)
+	})
+
+	s.Run("delete", func() {
+		personal := stored()[0].ID
+		w := serve(r, http.MethodPost, fmt.Sprintf("/web/plan/types/%d/delete", personal), url.Values{})
+		require.Equal(s.T(), http.StatusSeeOther, w.Code)
+		assert.Len(s.T(), stored(), 1)
+	})
+
+	s.Run("another user's type is 404", func() {
+		other := s.planRouter(s.otherUserContext(ctx))
+		assert.Equal(s.T(), http.StatusNotFound, serve(other, http.MethodPost, fmt.Sprintf("/web/plan/types/%d", quick), typeForm("x", "20", []string{"1"}, "07:00", "09:00", "")).Code)
+		assert.Equal(s.T(), http.StatusNotFound, serve(other, http.MethodPost, fmt.Sprintf("/web/plan/types/%d/delete", quick), url.Values{}).Code)
+		assert.Len(s.T(), stored(), 1)
+	})
+}
+
+func (s *IntegrationTestSuite) TestPlanWeb_PastEnd() {
+	ctx := s.Context()
+	greek := s.planActivity(ctx, "Греческий")
+	closed := s.blockType(ctx, "закрыт", closedSchedule())
+	endsAt := time.Now().Add(time.Hour).Truncate(time.Second)
+	_, _, err := planning.CreatePlan(ctx, nil, planning.CreatePlanInput{Focus: "Час", EndsAt: endsAt.Format(time.RFC3339),
+		Blocks: []planning.BlockInput{withType(planBlock(greek, "После конца", "vital"), closed), planBlock(greek, "Default", "vital")}})
+	require.NoError(s.T(), err)
+	shown := s.shownBlocks(ctx)
+	require.NotEmpty(s.T(), shown["После конца"].StartsAt, "a block past the plan's end still gets a slot")
+	endLabel := "Конец плана " + s.planDay(endsAt) + ", " + endsAt.In(s.nicosia()).Format("15:04")
+
+	html := serve(s.planRouter(ctx), http.MethodGet, "/web/plan", nil).Body.String()
+	assert.Contains(s.T(), html, "<header><strong>Default</strong></header>", "the default block has a slot within the hour")
+	assert.NotContains(s.T(), html, "Без времени")
+	assert.Contains(s.T(), html, `<tr><td colspan="6"><strong>`+endLabel+`</strong></td></tr>
+<tr><td>`+s.planSlot(shown["После конца"])+`</td><td>После конца</td>`)
+
+	eink := serve(s.screenRouter(), http.MethodGet, "/web/plan/eink?key="+s.screenKey(ctx), nil).Body.String()
+	assert.Contains(s.T(), eink, "<li><strong>"+endLabel+"</strong></li>\n                <li>"+s.planSlot(shown["После конца"])+" · После конца · vital</li>")
 }

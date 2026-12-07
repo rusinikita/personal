@@ -17,7 +17,7 @@ var CreatePlanMCPDefinition = mcp.Tool{
 	Annotations: &mcp.ToolAnnotations{
 		Title: "Create the plan of a period",
 	},
-	Description: `Create the plan of the next period at the planning ritual: a focus and an ordered queue of untimed work blocks.
+	Description: `Create the plan of the next period at the planning ritual: a focus and an ordered queue of work blocks. Blocks are not placed in time by hand: each block has a type, and pending blocks are laid out in their type's weekly window from now on, on every read (see get_plan).
 
 A user has at most one open plan (ends_at in the future). An open plan is ended now (ends_at = now) in the same transaction.
 
@@ -27,7 +27,8 @@ Inputs:
 - blocks: required, non-empty, queued in the given order. Each block:
   - activity_id: an active activity; 70 «Еженедельное планирование» for the planning block and for a spike on a new idea
   - title: what the block is, in the user's words; becomes the note of the point when the block is done
-  - priority: vital (the week stands on it), important (should happen) or optional (can be sacrificed)
+  - priority: vital (the week stands on it), important (should happen) or optional (can be sacrificed); also decides who gets a slot where windows of two types overlap
+  - type_id: (optional) a block type from list_plan_block_types (create one with create_plan_block_type); omitted = the built-in «default» type: 60 min, any time of any day, at most 2 a day; within a type, blocks go in queue order
   - step_id: (optional) an active step of that activity
   - idea_id: (optional) spike: an idea in status spike; for an idea about an existing activity use that activity, for a new idea (go / no-go) use 70
 Repeating work is repeated blocks, not a counter. Every plan has a vital block of 70 for the ritual that plans the next period.

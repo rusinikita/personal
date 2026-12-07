@@ -1,5 +1,6 @@
 // Package planning holds the plan of a period: a focus and an ordered queue
-// of untimed work blocks (see docs/functions/planning-spec.md).
+// of work blocks, laid out in time by their type on every read (see
+// docs/functions/planning-spec.md).
 package planning
 
 import (
@@ -7,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"personal/action/ideas"
@@ -17,6 +19,20 @@ import (
 
 // displayTimezone is where plan dates are shown.
 const displayTimezone = "Asia/Nicosia"
+
+var (
+	displayLocationOnce sync.Once
+	displayLocation     *time.Location
+	displayLocationErr  error
+)
+
+// location is the display timezone, loaded once.
+func location() (*time.Location, error) {
+	displayLocationOnce.Do(func() {
+		displayLocation, displayLocationErr = time.LoadLocation(displayTimezone)
+	})
+	return displayLocation, displayLocationErr
+}
 
 // commentSeparator goes between a block's title and the comment given when
 // it is marked done.
@@ -34,6 +50,7 @@ type BlockInput struct {
 	Priority   string `json:"priority" jsonschema:"vital (the week stands on it), important (should happen) or optional (can be sacrificed)"`
 	StepID     *int64 `json:"step_id,omitempty" jsonschema:"Optional active step of the activity the block is narrowed to"`
 	IdeaID     *int64 `json:"idea_id,omitempty" jsonschema:"Spike: an idea in status spike this block thinks about"`
+	TypeID     *int64 `json:"type_id,omitempty" jsonschema:"Block type (list_plan_block_types); sets when the block is laid out. Omitted = the built-in default type: 60 min, any time, at most 2 a day"`
 }
 
 func now() time.Time {
@@ -83,6 +100,12 @@ func validateBlock(ctx context.Context, db gateways.DB, userID int64, input Bloc
 			return domain.PlanBlock{}, err
 		}
 		block.IdeaID = input.IdeaID
+	}
+	if input.TypeID != nil {
+		if _, err := getBlockType(ctx, db, userID, *input.TypeID); err != nil {
+			return domain.PlanBlock{}, err
+		}
+		block.TypeID = input.TypeID
 	}
 	return block, nil
 }
@@ -137,13 +160,22 @@ func expired(plan *domain.Plan, at time.Time) bool {
 	return !plan.EndsAt.After(at)
 }
 
-// withBlocks fills plan.Blocks in queue order.
+// withBlocks fills plan.Blocks in queue order, laid out at now.
 func withBlocks(ctx context.Context, db gateways.DB, userID int64, plan *domain.Plan) (*domain.Plan, error) {
 	blocks, err := db.ListPlanBlocks(ctx, []int64{plan.ID}, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load plan blocks: %w", err)
 	}
 	plan.Blocks = blocks
+	types, err := db.ListPlanBlockTypes(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load block types: %w", err)
+	}
+	loc, err := location()
+	if err != nil {
+		return nil, fmt.Errorf("failed to load timezone: %w", err)
+	}
+	LayOut(plan, types, now(), loc)
 	return plan, nil
 }
 
@@ -187,17 +219,6 @@ func shownPlan(ctx context.Context, db gateways.DB, userID int64, at time.Time) 
 	return firstPlan(ctx, db, domain.PlanFilter{UserID: userID})
 }
 
-// currentBlock is the first pending block in queue order; nil when every
-// block is done.
-func currentBlock(plan *domain.Plan) *domain.PlanBlock {
-	for i := range plan.Blocks {
-		if !plan.Blocks[i].Done() {
-			return &plan.Blocks[i]
-		}
-	}
-	return nil
-}
-
 func blockIndex(plan *domain.Plan, blockID int64) int {
 	for i := range plan.Blocks {
 		if plan.Blocks[i].ID == blockID {
@@ -225,6 +246,17 @@ func pendingBlock(ctx context.Context, db gateways.DB, userID, blockID int64, at
 		}
 	}
 
+	_, b, err := findBlock(ctx, db, userID, blockID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, nil, fmt.Errorf("block %d «%s» belongs to a plan that has ended", b.ID, b.Title)
+}
+
+// findBlock finds one of the user's blocks in any plan and returns it with
+// its plan, laid out at now; errBlockNotFound for a missing or another
+// user's block.
+func findBlock(ctx context.Context, db gateways.DB, userID, blockID int64) (*domain.Plan, *domain.PlanBlock, error) {
 	plans, err := db.ListPlans(ctx, domain.PlanFilter{UserID: userID})
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to load plans: %w", err)
@@ -238,8 +270,18 @@ func pendingBlock(ctx context.Context, db gateways.DB, userID, blockID int64, at
 		return nil, nil, fmt.Errorf("failed to load plan blocks: %w", err)
 	}
 	for _, b := range blocks {
-		if b.ID == blockID {
-			return nil, nil, fmt.Errorf("block %d «%s» belongs to a plan that has ended", b.ID, b.Title)
+		if b.ID != blockID {
+			continue
+		}
+		for i := range plans {
+			if plans[i].ID != b.PlanID {
+				continue
+			}
+			plan, err := withBlocks(ctx, db, userID, &plans[i])
+			if err != nil {
+				return nil, nil, err
+			}
+			return plan, &plan.Blocks[blockIndex(plan, blockID)], nil
 		}
 	}
 	return nil, nil, errBlockNotFound
@@ -308,20 +350,60 @@ func markBlockDone(ctx context.Context, db gateways.DB, userID, blockID int64, v
 	return &plan.Blocks[blockIndex(plan, blockID)], point, nil
 }
 
-// skipBlock swaps a pending block of the open plan with the next pending one.
-func skipBlock(ctx context.Context, db gateways.DB, userID, blockID int64) error {
+// activeTypes are the user's types whose window is open at the time, by the
+// plan's done blocks (see ActiveTypes).
+func activeTypes(ctx context.Context, db gateways.DB, userID int64, plan *domain.Plan, at time.Time) ([]domain.PlanBlockType, error) {
+	types, err := db.ListPlanBlockTypes(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load block types: %w", err)
+	}
+	loc, err := location()
+	if err != nil {
+		return nil, fmt.Errorf("failed to load timezone: %w", err)
+	}
+	return ActiveTypes(plan, types, at, loc), nil
+}
+
+func isActive(active []domain.PlanBlockType, typeID int64) bool {
+	for _, t := range active {
+		if t.ID == typeID {
+			return true
+		}
+	}
+	return false
+}
+
+// firstPendingOfType is the first pending block of the type in queue order.
+func firstPendingOfType(plan *domain.Plan, typeID int64) *domain.PlanBlock {
+	for i := range plan.Blocks {
+		b := &plan.Blocks[i]
+		if !b.Done() && typeKey(*b) == typeID {
+			return b
+		}
+	}
+	return nil
+}
+
+// raiseBlock swaps a pending block of the open plan with the first pending
+// block of its type, so the two also swap their slots.
+func raiseBlock(ctx context.Context, db gateways.DB, userID, blockID int64) error {
 	plan, block, err := pendingBlock(ctx, db, userID, blockID, now())
 	if err != nil {
 		return err
 	}
-
-	for _, next := range plan.Blocks[blockIndex(plan, block.ID)+1:] {
-		if !next.Done() {
-			if err := db.SwapPlanBlocks(ctx, block.ID, next.ID, userID); err != nil {
-				return fmt.Errorf("failed to skip block: %w", err)
-			}
-			return nil
-		}
+	active, err := activeTypes(ctx, db, userID, plan, now())
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("block %d «%s» is the last pending block and can't be skipped", block.ID, block.Title)
+	if !isActive(active, typeKey(*block)) {
+		return fmt.Errorf("block %d «%s» can't be raised: the window of its type is closed now", block.ID, block.Title)
+	}
+	first := firstPendingOfType(plan, typeKey(*block))
+	if first.ID == block.ID {
+		return fmt.Errorf("block %d «%s» is already the first pending block of its type", block.ID, block.Title)
+	}
+	if err := db.SwapPlanBlocks(ctx, block.ID, first.ID, userID); err != nil {
+		return fmt.Errorf("failed to raise block: %w", err)
+	}
+	return nil
 }

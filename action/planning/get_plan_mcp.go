@@ -16,11 +16,13 @@ var GetPlanMCPDefinition = mcp.Tool{
 		IdempotentHint: true,
 		Title:          "Get a plan with its blocks",
 	},
-	Description: `Return one plan with all its blocks in queue order, each with activity_name, step_name and done_at when done.
+	Description: `Return one plan with all its blocks in queue order, each with activity_name, step_name, type_name, done_at when done, and starts_at / ends_at when it has a slot.
 
 Without plan_id: the open plan, else the newest one with expired = true (time to draw conclusions and plan the next period). No plans at all is an error.
 
-expired: ends_at has passed. current_block_id: the first pending block, the one to work on now; absent for an expired plan or when every block is done.`,
+expired: ends_at has passed. Slots are computed at the time of the call, never stored: each type's pending blocks take the type's slots in queue order from now, back to back from the window start; an undone block slides to the next free slot, past the window end to the next day of the window; a day that reached the type's max_per_day (done blocks included) is skipped; where windows of two types overlap the higher priority wins, on a tie the block earlier in the plan; a block without a type is of the built-in «default» type: 60 min, any time of any day, at most 2 a day (type_name «default»); the layout doesn't stop at ends_at: every pending block gets its nearest slot as if the period went on, so a slot can end after ends_at; pending blocks of an expired plan have no slot. A done block is shown at the slot it was done in.
+
+current_block_id: the pending block whose slot is now or comes next (with no slots, the first pending one), the one to work on now; absent for an expired plan or when every block is done.`,
 }
 
 type GetPlanInput struct {

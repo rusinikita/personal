@@ -52,6 +52,7 @@ type profileFormData struct {
 	Fields      []settingField
 	Error       string
 	ScreenLinks []string
+	BlockTypes  int
 }
 
 const profileFormSrc = `<p>Logged in as <strong>{{.Name}}</strong></p>
@@ -79,10 +80,13 @@ const profileFormSrc = `<p>Logged in as <strong>{{.Name}}</strong></p>
 {{if .ScreenLinks}}<ul>
 {{range .ScreenLinks}}<li><a href="{{.}}">{{.}}</a></li>
 {{end}}</ul>
+<p><small>Ссылку на feed.ics добавь в Google Calendar или macOS Calendar как подписку по URL: там появятся блоки плана.</small></p>
 <p><small>Новый ключ заменит текущий: старые ссылки перестанут работать.</small></p>
 <button type="submit">Новый ключ</button>
 {{else}}<button type="submit">Создать ссылки</button>
-{{end}}</form>`
+{{end}}</form>
+<h2>Типы блоков</h2>
+<p>Типов: {{.BlockTypes}} · <a href="/web/plan/types">Типы блоков</a></p>`
 
 var profileFormTemplate = template.Must(template.New("profileForm").Parse(profileFormSrc))
 
@@ -189,7 +193,13 @@ func renderProfilePage(c *gin.Context, posted map[string][]string, formError str
 		return
 	}
 
-	data := profileFormData{Name: profile.Name, Error: formError}
+	blockTypes, err := db.ListPlanBlockTypes(ctx, userID)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "Failed to load block types: %v", err)
+		return
+	}
+
+	data := profileFormData{Name: profile.Name, Error: formError, BlockTypes: len(blockTypes)}
 	screenKey, err := db.GetUserKey(ctx, userID)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load screen key: %v", err)

@@ -4,6 +4,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -160,10 +161,10 @@ func (r *repository) DeletePlan(ctx context.Context, planID int64, userID int64)
 
 func insertPlanBlock(ctx context.Context, tx pgx.Tx, block *domain.PlanBlock) error {
 	err := tx.QueryRow(ctx, `
-		INSERT INTO plan_blocks (user_id, plan_id, position, activity_id, step_id, idea_id, title, priority, progress_point_id, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+		INSERT INTO plan_blocks (user_id, plan_id, position, activity_id, step_id, idea_id, type_id, title, priority, progress_point_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
 		RETURNING id`,
-		block.UserID, block.PlanID, block.Position, block.ActivityID, block.StepID, block.IdeaID,
+		block.UserID, block.PlanID, block.Position, block.ActivityID, block.StepID, block.IdeaID, block.TypeID,
 		block.Title, block.Priority, block.ProgressPointID, block.CreatedAt,
 	).Scan(&block.ID)
 	if err != nil {
@@ -192,13 +193,14 @@ func (r *repository) ListPlanBlocks(ctx context.Context, planIDs []int64, userID
 
 	sql, args, err := psql().
 		Select(
-			"b.id", "b.user_id", "b.plan_id", "b.position", "b.activity_id", "b.step_id", "b.idea_id",
+			"b.id", "b.user_id", "b.plan_id", "b.position", "b.activity_id", "b.step_id", "b.idea_id", "b.type_id",
 			"b.title", "b.priority", "b.progress_point_id", "b.created_at", "b.updated_at",
-			"a.name", "s.name", "p.created_at",
+			"a.name", "s.name", "t.name", "p.created_at",
 		).
 		From("plan_blocks b").
 		Join("activities a ON a.id = b.activity_id").
 		LeftJoin("steps s ON s.id = b.step_id").
+		LeftJoin("plan_block_types t ON t.id = b.type_id").
 		LeftJoin("activity_progress p ON p.id = b.progress_point_id").
 		Where(squirrel.Eq{"b.user_id": userID, "b.plan_id": planIDs}).
 		OrderBy("b.plan_id", "b.position", "b.id").
@@ -217,9 +219,9 @@ func (r *repository) ListPlanBlocks(ctx context.Context, planIDs []int64, userID
 	for rows.Next() {
 		var b domain.PlanBlock
 		err := rows.Scan(
-			&b.ID, &b.UserID, &b.PlanID, &b.Position, &b.ActivityID, &b.StepID, &b.IdeaID,
+			&b.ID, &b.UserID, &b.PlanID, &b.Position, &b.ActivityID, &b.StepID, &b.IdeaID, &b.TypeID,
 			&b.Title, &b.Priority, &b.ProgressPointID, &b.CreatedAt, &b.UpdatedAt,
-			&b.ActivityName, &b.StepName, &b.DoneAt,
+			&b.ActivityName, &b.StepName, &b.TypeName, &b.DoneAt,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan plan block: %w", err)
@@ -235,9 +237,9 @@ func (r *repository) UpdatePlanBlock(ctx context.Context, block *domain.PlanBloc
 
 	result, err := r.db.Exec(ctx, `
 		UPDATE plan_blocks
-		SET position = $1, title = $2, step_id = $3, idea_id = $4, priority = $5, progress_point_id = $6, updated_at = $7
-		WHERE id = $8 AND user_id = $9`,
-		block.Position, block.Title, block.StepID, block.IdeaID, block.Priority, block.ProgressPointID, block.UpdatedAt,
+		SET position = $1, title = $2, step_id = $3, idea_id = $4, type_id = $5, priority = $6, progress_point_id = $7, updated_at = $8
+		WHERE id = $9 AND user_id = $10`,
+		block.Position, block.Title, block.StepID, block.IdeaID, block.TypeID, block.Priority, block.ProgressPointID, block.UpdatedAt,
 		block.ID, block.UserID,
 	)
 	if err != nil {
@@ -279,5 +281,91 @@ func (r *repository) DeletePlanBlock(ctx context.Context, blockID int64, userID 
 		return fmt.Errorf("plan block not found")
 	}
 
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Plan block types
+// ---------------------------------------------------------------------------
+
+func (r *repository) CreatePlanBlockType(ctx context.Context, blockType *domain.PlanBlockType) (int64, error) {
+	schedule, err := json.Marshal(blockType.Schedule)
+	if err != nil {
+		return 0, fmt.Errorf("failed to encode schedule: %w", err)
+	}
+	now := time.Now().UTC()
+	blockType.CreatedAt = now
+	blockType.UpdatedAt = now
+
+	err = r.db.QueryRow(ctx, `
+		INSERT INTO plan_block_types (user_id, name, schedule, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $4)
+		RETURNING id`,
+		blockType.UserID, blockType.Name, schedule, now,
+	).Scan(&blockType.ID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to insert plan block type: %w", err)
+	}
+	return blockType.ID, nil
+}
+
+func (r *repository) ListPlanBlockTypes(ctx context.Context, userID int64) ([]domain.PlanBlockType, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT id, user_id, name, schedule, created_at, updated_at
+		FROM plan_block_types
+		WHERE user_id = $1
+		ORDER BY name, id`,
+		userID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query plan block types: %w", err)
+	}
+	defer rows.Close()
+
+	var types []domain.PlanBlockType
+	for rows.Next() {
+		var t domain.PlanBlockType
+		var schedule []byte
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &schedule, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("failed to scan plan block type: %w", err)
+		}
+		if err := json.Unmarshal(schedule, &t.Schedule); err != nil {
+			return nil, fmt.Errorf("failed to decode schedule of plan block type %d: %w", t.ID, err)
+		}
+		types = append(types, t)
+	}
+	return types, rows.Err()
+}
+
+func (r *repository) UpdatePlanBlockType(ctx context.Context, blockType *domain.PlanBlockType) error {
+	schedule, err := json.Marshal(blockType.Schedule)
+	if err != nil {
+		return fmt.Errorf("failed to encode schedule: %w", err)
+	}
+	blockType.UpdatedAt = time.Now().UTC()
+
+	result, err := r.db.Exec(ctx, `
+		UPDATE plan_block_types
+		SET name = $1, schedule = $2, updated_at = $3
+		WHERE id = $4 AND user_id = $5`,
+		blockType.Name, schedule, blockType.UpdatedAt, blockType.ID, blockType.UserID,
+	)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("plan block type not found")
+	}
+	return nil
+}
+
+func (r *repository) DeletePlanBlockType(ctx context.Context, typeID int64, userID int64) error {
+	result, err := r.db.Exec(ctx, `DELETE FROM plan_block_types WHERE id = $1 AND user_id = $2`, typeID, userID)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("plan block type not found")
+	}
 	return nil
 }

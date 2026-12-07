@@ -113,8 +113,16 @@ func Register(router gin.IRouter, db gateways.DB, fileStorage gateways.FileStora
 	// like /web/achievements/eink. Creating and editing plans stays MCP-only.
 	router.GET("/web/plan", webAuth, dbMiddleware(db), planning.PlanWebHandler)
 	router.POST("/web/plan/blocks/:id/done", webAuth, dbMiddleware(db), planning.PlanBlockDoneWebHandler)
-	router.POST("/web/plan/blocks/:id/skip", webAuth, dbMiddleware(db), planning.PlanBlockSkipWebHandler)
+	router.GET("/web/plan/blocks/:id/done", webAuth, dbMiddleware(db), planning.PlanBlockDoneLinkWebHandler)
+	router.GET("/web/plan/blocks/:id", webAuth, dbMiddleware(db), planning.PlanBlockPageWebHandler)
+	router.POST("/web/plan/blocks/:id/raise", webAuth, dbMiddleware(db), planning.PlanBlockRaiseWebHandler)
+	router.GET("/web/plan/types", webAuth, dbMiddleware(db), planning.PlanTypesWebHandler)
+	router.POST("/web/plan/types", webAuth, dbMiddleware(db), planning.CreatePlanTypeWebHandler)
+	router.POST("/web/plan/types/:id", webAuth, dbMiddleware(db), planning.SavePlanTypeWebHandler)
+	router.POST("/web/plan/types/:id/delete", webAuth, dbMiddleware(db), planning.DeletePlanTypeWebHandler)
 	router.GET("/web/plan/eink", dbMiddleware(db), screenAuth, planning.EinkWebHandler)
+	// The plan as an .ics feed, subscribed by URL in calendar apps with the screen key.
+	router.GET("/web/plan/feed.ics", dbMiddleware(db), screenAuth, planning.FeedWebHandler)
 
 	// Ideas — quick capture form plus the inbox cards, the spike ideas, a
 	// search over every status, and an edit page with body edit and drop;

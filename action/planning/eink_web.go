@@ -3,8 +3,8 @@ package planning
 import (
 	"html/template"
 	"net/http"
+	"sort"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -116,12 +116,14 @@ const einkHTMLTemplate = `<!DOCTYPE html>
 {{with .Current}}        <div class="current">
             <div class="current-title">{{.Title}}</div>
             <div class="meta">{{.Meta}}</div>
+            {{if or .Type .Slot}}<div class="meta">{{if .Type}}Тип: {{.Type}}{{if .Slot}} · {{end}}{{end}}{{.Slot}}</div>{{end}}
         </div>
 {{else}}{{if .AllDone}}        <div class="current"><div class="current-title">Все блоки сделаны</div></div>
 {{end}}{{end}}{{if .Next}}        <div class="next">
             <div class="next-title">{{.NextTitle}}</div>
             <ul>
-{{range .Next}}                <li>{{.Title}} · {{.Priority}}</li>
+{{range .Next}}{{if .PlanEnd}}                <li><strong>Конец плана {{.PlanEnd}}</strong></li>
+{{end}}                <li>{{if .Slot}}{{.Slot}} · {{end}}{{.Title}} · {{.Priority}}</li>
 {{end}}            </ul>
         </div>
 {{end}}        <div class="footer">
@@ -136,7 +138,12 @@ var einkTemplate = template.Must(template.New("planEink").Parse(einkHTMLTemplate
 type einkBlock struct {
 	Title    string
 	Meta     string
+	Slot     string
+	Type     string // the current block's type
 	Priority string
+	// PlanEnd, on the first next block past the plan's end, is the
+	// «Конец плана» line before it.
+	PlanEnd string
 }
 
 type einkData struct {
@@ -164,7 +171,7 @@ func EinkWebHandler(c *gin.Context) {
 	}
 	at := now()
 
-	loc, err := time.LoadLocation(displayTimezone)
+	loc, err := location()
 	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load timezone: %v", err)
 		return
@@ -195,18 +202,32 @@ func EinkWebHandler(c *gin.Context) {
 				}
 			}
 		} else {
-			current := currentBlock(plan)
+			current := CurrentBlock(plan, at)
 			data.AllDone = current == nil
 			if current != nil {
-				data.Current = &einkBlock{Title: current.Title, Meta: blockMeta(*current)}
+				data.Current = &einkBlock{Title: current.Title, Meta: blockMeta(*current), Slot: slotLabel(*current, loc)}
+				if current.TypeName != nil {
+					data.Current.Type = *current.TypeName
+				}
 				data.NextTitle = "Дальше"
-				for _, b := range plan.Blocks[blockIndex(plan, current.ID)+1:] {
+				var next []domain.PlanBlock
+				for _, b := range plan.Blocks {
+					if !b.Done() && b.ID != current.ID && b.StartsAt != nil {
+						next = append(next, b)
+					}
+				}
+				sort.SliceStable(next, func(i, j int) bool { return next[i].StartsAt.Before(*next[j].StartsAt) })
+				endShown := PastEnd(plan, *current)
+				for _, b := range next {
 					if len(data.Next) == einkNextBlocks {
 						break
 					}
-					if !b.Done() {
-						data.Next = append(data.Next, einkBlock{Title: b.Title, Priority: string(b.Priority)})
+					item := einkBlock{Title: b.Title, Slot: slotLabel(b, loc), Priority: string(b.Priority)}
+					if !endShown && PastEnd(plan, b) {
+						item.PlanEnd = planEndLabel(plan, loc)
+						endShown = true
 					}
+					data.Next = append(data.Next, item)
 				}
 			}
 		}

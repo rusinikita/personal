@@ -33,6 +33,7 @@ type PlanBlock struct {
 	ID              int64             `json:"id" db:"id"`
 	UserID          int64             `json:"-" db:"user_id"`
 	PlanID          int64             `json:"plan_id" db:"plan_id"`
+	TypeID          *int64            `json:"type_id,omitempty" db:"type_id" jsonschema:"Block type; nil only for blocks made before types, which get no time"`
 	Position        int               `json:"position" db:"position"`
 	ActivityID      int64             `json:"activity_id" db:"activity_id" jsonschema:"Activity worked on; 70 «Еженедельное планирование» for a spike on a new idea"`
 	StepID          *int64            `json:"step_id,omitempty" db:"step_id"`
@@ -45,7 +46,12 @@ type PlanBlock struct {
 	// Read-only, filled by ListPlanBlocks
 	ActivityName string     `json:"activity_name" db:"activity_name"`
 	StepName     *string    `json:"step_name,omitempty" db:"step_name"`
+	TypeName     *string    `json:"type_name,omitempty" db:"type_name"`
 	DoneAt       *time.Time `json:"done_at,omitempty" db:"done_at"` // created_at of the point
+	// Computed by planning.LayOut, never stored; nil = no time (untyped,
+	// didn't fit before the plan's end, pending in an expired plan)
+	StartsAt *time.Time `json:"starts_at,omitempty" db:"-"`
+	EndsAt   *time.Time `json:"ends_at,omitempty" db:"-"`
 }
 
 // Done reports whether the block has its progress point.
@@ -60,4 +66,25 @@ type PlanFilter struct {
 	EndsFrom *time.Time // ends_at >= EndsFrom
 	EndsTo   *time.Time // ends_at < EndsTo
 	Limit    int        // 0 = all; ordered by ends_at DESC
+}
+
+// PlanBlockType says how blocks of the type are laid out in time; shared by
+// all plans of the user.
+type PlanBlockType struct {
+	ID        int64             `json:"id" db:"id"`
+	UserID    int64             `json:"-" db:"user_id"`
+	Name      string            `json:"name" db:"name" jsonschema:"Short name, e.g. quick, work, personal"`
+	Schedule  PlanBlockSchedule `json:"schedule" db:"schedule"` // JSONB
+	CreatedAt time.Time         `json:"created_at" db:"created_at"`
+	UpdatedAt time.Time         `json:"updated_at" db:"updated_at"`
+}
+
+// PlanBlockSchedule is when and how long blocks of a type go; stored as JSONB.
+// Window times are Asia/Nicosia wall-clock times; a window doesn't cross midnight.
+type PlanBlockSchedule struct {
+	DurationMinutes int    `json:"duration_minutes" jsonschema:"Length of one block, 5-480 minutes"`
+	Weekdays        []int  `json:"weekdays" jsonschema:"Days of the window, ISO: 1 = Monday .. 7 = Sunday"`
+	WindowStart     string `json:"window_start" jsonschema:"Window start, HH:MM, Asia/Nicosia"`
+	WindowEnd       string `json:"window_end" jsonschema:"Window end, HH:MM, Asia/Nicosia, after the start"`
+	MaxPerDay       *int   `json:"max_per_day,omitempty" jsonschema:"At most this many blocks a day; empty = fill the window"`
 }

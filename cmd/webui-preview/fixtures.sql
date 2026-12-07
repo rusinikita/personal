@@ -131,18 +131,33 @@ INSERT INTO plans (id, user_id, focus, ends_at, created_at, updated_at) VALUES
     (1, 1, 'Move every dashboard to the webui design system', now() - interval '2 days', now() - interval '9 days', now() - interval '2 days'),
     (2, 1, 'Ship planning to the desk tablet', now() + interval '5 days', now() - interval '2 days', now() - interval '2 days');
 
-INSERT INTO plan_blocks (user_id, plan_id, position, activity_id, step_id, idea_id, title, priority, progress_point_id, created_at, updated_at) VALUES
-    (1, 1, 1, 1, NULL, NULL, 'Money dashboard on webui', 'vital', (SELECT id FROM activity_progress WHERE note = 'Shipped cookie-based session login'), now() - interval '9 days', now() - interval '3 days'),
-    (1, 1, 2, 1, NULL, NULL, 'Workouts dashboard on webui', 'vital', NULL, now() - interval '9 days', now() - interval '9 days'),
-    (1, 1, 3, 2, NULL, NULL, 'Gym', 'optional', NULL, now() - interval '9 days', now() - interval '9 days'),
-    (1, 2, 1, 1, 1, NULL, 'Steps UI on the plan page', 'vital', (SELECT id FROM activity_progress WHERE note = 'Wired up the transport/web package'), now() - interval '2 days', now() - interval '20 hours'),
-    (1, 2, 2, 2, NULL, NULL, 'Leg day', 'optional', (SELECT id FROM activity_progress WHERE note = 'Leg day, felt strong'), now() - interval '2 days', now() - interval '20 hours'),
-    (1, 2, 3, 1, 2, NULL, 'E2E tests for planning', 'vital', NULL, now() - interval '2 days', now() - interval '2 days'),
-    (1, 2, 4, 8, NULL, 1, 'Spike: is sailing worth a season?', 'important', NULL, now() - interval '2 days', now() - interval '2 days'),
-    (1, 2, 5, 2, 3, NULL, 'Push day', 'optional', NULL, now() - interval '2 days', now() - interval '2 days'),
-    (1, 2, 6, 4, NULL, NULL, 'Call mom on Sunday', 'important', NULL, now() - interval '2 days', now() - interval '2 days'),
-    (1, 2, 7, 1, NULL, NULL, 'Plan page on the e-ink display', 'important', NULL, now() - interval '2 days', now() - interval '2 days'),
-    (1, 2, 8, 8, NULL, NULL, 'Weekly planning', 'vital', NULL, now() - interval '2 days', now() - interval '2 days');
+-- Block types: the spec's examples plus «anytime», whose window covers the
+-- day, so the preview always has a laid-out current block.
+INSERT INTO plan_block_types (id, user_id, name, schedule, created_at, updated_at) VALUES
+    (1, 1, 'quick', '{"duration_minutes": 15, "weekdays": [1, 2, 3, 4, 5], "window_start": "08:00", "window_end": "09:00", "max_per_day": 3}', now() - interval '9 days', now() - interval '9 days'),
+    (2, 1, 'work', '{"duration_minutes": 60, "weekdays": [1, 2, 3, 4, 5], "window_start": "14:00", "window_end": "18:00"}', now() - interval '9 days', now() - interval '9 days'),
+    (3, 1, 'personal', '{"duration_minutes": 45, "weekdays": [2, 5, 6, 7], "window_start": "18:00", "window_end": "21:00", "max_per_day": 1}', now() - interval '9 days', now() - interval '9 days'),
+    (4, 1, 'anytime', '{"duration_minutes": 30, "weekdays": [1, 2, 3, 4, 5, 6, 7], "window_start": "00:00", "window_end": "23:59"}', now() - interval '9 days', now() - interval '9 days'),
+    -- Only on the weekday 6 days ahead, after the open plan ends: its block goes after «Конец плана».
+    (5, 1, 'next week', jsonb_build_object('duration_minutes', 60, 'weekdays', jsonb_build_array(extract(isodow FROM (now() AT TIME ZONE 'Asia/Nicosia') + interval '6 days')::int), 'window_start', '10:00', 'window_end', '12:00'), now() - interval '9 days', now() - interval '9 days');
+
+-- Blocks without a type are of the built-in «default» type (60 min, any time, 2 a day).
+INSERT INTO plan_blocks (user_id, plan_id, position, activity_id, step_id, idea_id, type_id, title, priority, progress_point_id, created_at, updated_at) VALUES
+    (1, 1, 1, 1, NULL, NULL, 2, 'Money dashboard on webui', 'vital', (SELECT id FROM activity_progress WHERE note = 'Shipped cookie-based session login'), now() - interval '9 days', now() - interval '3 days'),
+    (1, 1, 2, 1, NULL, NULL, 2, 'Workouts dashboard on webui', 'vital', NULL, now() - interval '9 days', now() - interval '9 days'),
+    (1, 1, 3, 2, NULL, NULL, 3, 'Gym', 'optional', NULL, now() - interval '9 days', now() - interval '9 days'),
+    (1, 2, 1, 1, 1, NULL, 2, 'Steps UI on the plan page', 'vital', (SELECT id FROM activity_progress WHERE note = 'Wired up the transport/web package'), now() - interval '2 days', now() - interval '20 hours'),
+    (1, 2, 2, 2, NULL, NULL, 3, 'Leg day', 'optional', (SELECT id FROM activity_progress WHERE note = 'Leg day, felt strong'), now() - interval '2 days', now() - interval '20 hours'),
+    (1, 2, 3, 1, 2, NULL, 2, 'E2E tests for planning', 'vital', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 4, 8, NULL, 1, 4, 'Spike: is sailing worth a season?', 'important', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 5, 2, 3, NULL, 3, 'Push day', 'optional', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 6, 4, NULL, NULL, 1, 'Call mom on Sunday', 'important', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 7, 1, NULL, NULL, NULL, 'Plan page on the e-ink display', 'important', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 8, 8, NULL, NULL, 4, 'Weekly planning', 'vital', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 9, 1, NULL, NULL, 1, 'Reply to the landlord', 'optional', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 10, 1, NULL, NULL, 2, 'Review the feed PR', 'important', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 11, 1, NULL, NULL, NULL, 'Read the iCalendar RFC', 'optional', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 12, 8, NULL, NULL, 5, 'Sailing club open day', 'optional', NULL, now() - interval '2 days', now() - interval '2 days');
 
 -- =====================================================
 -- Docs
@@ -317,6 +332,7 @@ SELECT setval(pg_get_serial_sequence('exercises', 'id'), (SELECT max(id) FROM ex
 SELECT setval(pg_get_serial_sequence('workouts', 'id'), (SELECT max(id) FROM workouts));
 SELECT setval(pg_get_serial_sequence('ideas', 'id'), (SELECT max(id) FROM ideas));
 SELECT setval(pg_get_serial_sequence('plans', 'id'), (SELECT max(id) FROM plans));
+SELECT setval(pg_get_serial_sequence('plan_block_types', 'id'), (SELECT max(id) FROM plan_block_types));
 SELECT setval(pg_get_serial_sequence('docs', 'id'), (SELECT max(id) FROM docs));
 SELECT setval(pg_get_serial_sequence('learning_plans', 'id'), (SELECT max(id) FROM learning_plans));
 SELECT setval(pg_get_serial_sequence('skills', 'id'), (SELECT max(id) FROM skills));

@@ -76,11 +76,12 @@ func (s *IntegrationTestSuite) TestProfileWeb_ScreenKey() {
 	})
 
 	var firstKey string
-	s.Run("create: three links with a key that opens the plan screen", func() {
+	s.Run("create: four links (three screen pages and the feed) with a key that opens the plan screen", func() {
 		newKey()
 		body := get()
 		s.Contains(body, "Новый ключ")
-		for _, page := range []string{"/web/plan/eink?key=", "/web/achievements/eink?key=", "/web/progress?key="} {
+		s.Contains(body, "подписку по URL")
+		for _, page := range []string{"/web/plan/eink?key=", "/web/achievements/eink?key=", "/web/progress?key=", "/web/plan/feed.ics?key="} {
 			s.Contains(body, page)
 		}
 		firstKey = screenLinkKey(body)
@@ -147,6 +148,13 @@ func (s *IntegrationTestSuite) TestProfileWeb() {
 		s.Contains(body, fmt.Sprintf(`<option value="%d">Journal</option>`, journal))
 		s.NotContains(body, "Paused hobby")
 		s.NotContains(body, "Foreign activity")
+	})
+
+	s.Run("«Типы блоков» shows the type count and links to the types page", func() {
+		s.Contains(get().Body.String(), `<p>Типов: 0 · <a href="/web/plan/types">Типы блоков</a></p>`)
+		s.blockType(ctx, "quick", allDaySchedule())
+		s.blockType(s.otherUserContext(ctx), "чужой", allDaySchedule())
+		s.Contains(get().Body.String(), `<p>Типов: 1 · <a href="/web/plan/types">Типы блоков</a></p>`)
 	})
 
 	s.Run("POST saves and redirects 303", func() {

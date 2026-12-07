@@ -17,7 +17,7 @@ The OAuth login page names the client by the host of its `client_id` (never the 
 
 Bearer tokens carry `aud` (the MCP URL) and the middleware requires it, so a web `session` cookie is not accepted as a bearer token. Tokens issued before this change have no `aud` and stop working on deploy; each connector is re-authorized once.
 
-3. **Screen links** — a personal link for the screen pages a display opens without a login: `GET /web/progress`, `GET /web/achievements/eink`, `GET /web/plan/eink`. The link carries a key, e.g. `/web/plan/eink?key=86Rf07xd4zY`; the page reads the user only from the key, and no key or a bad one returns `401`. The fallback to user 1 is removed. One key per user opens every screen page. The key is long-lived, since a display is set up once. A user has at most one key at a time, a row in `user_keys`; the user creates it and gets the links on the profile page (`profile-spec.md`). Making a new key deletes the old row and inserts a new one, which revokes the old links. Changing `SCREEN_KEY_ALPHABET` revokes every screen link at once (web sessions and MCP tokens keep working).
+3. **Screen links** — a personal link for the screen pages a display opens without a login: `GET /web/progress`, `GET /web/achievements/eink`, `GET /web/plan/eink`, and the plan's calendar feed `GET /web/plan/feed.ics`, which a calendar app fetches the same way. The link carries a key, e.g. `/web/plan/eink?key=86Rf07xd4zY`; the page reads the user only from the key, and no key or a bad one returns `401`. The fallback to user 1 is removed. One key per user opens every screen page. The key is long-lived, since a display is set up once. A user has at most one key at a time, a row in `user_keys`; the user creates it and gets the links on the profile page (`profile-spec.md`). Making a new key deletes the old row and inserts a new one, which revokes the old links. Changing `SCREEN_KEY_ALPHABET` revokes every screen link at once (web sessions and MCP tokens keep working).
 
 **Screen key format:** a [Sqids](https://sqids.org) encoding of two numbers, `[user_id, secret]`:
 - **`secret`** — a random 62-bit number stored in `user_keys` and checked on every request. This is what makes a key unforgeable: secrets of different users are independent, so one's own key says nothing about another user's. A new key gets a new `secret`.
@@ -71,7 +71,8 @@ graph TD
     User[User browser] -->|OAuth login form| OAuth
     OAuth -->|fetch CIMD, allowed hosts only| CIMD["Client metadata documents (claude.ai, chatgpt.com)"]
     User -->|web login, session cookie| Web["/web/* pages"]
-    Display[E-ink display] -->|"?key=..."| Screens["screen pages: /web/progress, /web/achievements/eink, /web/plan/eink"]
+    Display[E-ink display] -->|"?key=..."| Screens["screen pages: /web/progress, /web/achievements/eink, /web/plan/eink, /web/plan/feed.ics"]
+    Calendar[Calendar app] -->|"?key=..."| Screens
     Screens --> DB
     User -->|copies links from /web/profile| Display
     Client -->|Bearer JWT| MCP["/app/mcp"]
@@ -194,7 +195,7 @@ type Claims struct {
 package auth
 
 // ScreenPages are the paths a screen key opens, in the order the profile page lists them.
-var ScreenPages = []string{"/web/plan/eink", "/web/achievements/eink", "/web/progress"}
+var ScreenPages = []string{"/web/plan/eink", "/web/achievements/eink", "/web/progress", "/web/plan/feed.ics"}
 
 // NewScreenKey replaces the user's key with one with a new random secret,
 // so links with the old key stop working.
@@ -272,7 +273,7 @@ Applied to the `/app` route group (and skippable via `AUTH_DISABLED`). Validates
 Applied to `/money/import` (replacing the retired `money.BasicAuthMiddleware`), `GET /web/design-system`, and future `/web/*` dashboard route groups as they're added (Money, Progress browse, Workouts, home — each a separate backlog item). Reads the `session` cookie and validates the JWT with the same secret as `Middleware()`; on a missing/invalid/expired token it redirects (302) to `/web/login?redirect=<original request path>` instead of returning a JSON 401. On success it injects `user_id` into the request context via `gateways.WithUserID`, and sets the username (from the JWT's `username` claim) on the gin context (`c.Set("user_name", ...)`) for handlers to pass into `webui.PageData.UserName`. Skippable via `AUTH_DISABLED`, same as `Middleware()`.
 
 ### ScreenMiddleware
-Applied to the screen pages (`GET /web/progress`, `GET /web/achievements/eink`, `GET /web/plan/eink`), after the DB middleware. Decodes the `key` query param with Sqids and the `SCREEN_KEY_ALPHABET` alphabet; it must decode to exactly two numbers and encode back to the same string. Loads `GetUserKey(user_id)`, and compares its `secret` with the second number in constant time. Any failure (no key, malformed key, no stored key, wrong secret) returns `401` with a plain-text body and no redirect, since a display can't log in. On success it injects `user_id` via `gateways.WithUserID`. Skippable via `AUTH_DISABLED`, same as `WebMiddleware`; the pages then fall back to `webui.DefaultUserID` like every other `/web/*` page. `GET /web/goals/eink` stays outside it: its redirect keeps the query string, so the key reaches `/web/achievements/eink`.
+Applied to the screen pages (`GET /web/progress`, `GET /web/achievements/eink`, `GET /web/plan/eink`, `GET /web/plan/feed.ics`), after the DB middleware. Decodes the `key` query param with Sqids and the `SCREEN_KEY_ALPHABET` alphabet; it must decode to exactly two numbers and encode back to the same string. Loads `GetUserKey(user_id)`, and compares its `secret` with the second number in constant time. Any failure (no key, malformed key, no stored key, wrong secret) returns `401` with a plain-text body and no redirect, since a display can't log in. On success it injects `user_id` via `gateways.WithUserID`. Skippable via `AUTH_DISABLED`, same as `WebMiddleware`; the pages then fall back to `webui.DefaultUserID` like every other `/web/*` page. `GET /web/goals/eink` stays outside it: its redirect keeps the query string, so the key reaches `/web/achievements/eink`.
 
 ### Removed
 `RegisterClientHandler` and the `POST /oauth/register` route, the hardcoded Claude client and the in-memory `AuthCodes` map.
@@ -324,11 +325,11 @@ In `tests/auth_web_session_test.go`:
 
 In `tests/screen_key_test.go` (routes mounted with `ScreenMiddleware` as in `transport/web`):
 
-- `TestScreenKey_*`: a valid key opens each of the three screen pages with that user's data, two users each see their own plan; no key → `401`; malformed key, key that isn't two numbers → `401`; key made with another alphabet → `401`; key of a user without a stored key → `401`; right `user_id` with a wrong secret → `401`; the old key after `NewScreenKey` → `401`, the new key works, the user still has one row in `user_keys`; a valid `session` cookie without a key → `401`; `/web/goals/eink?key=...` redirects with the key kept
+- `TestScreenKey_*`: a valid key opens each of the four screen pages with that user's data, two users each see their own plan; no key → `401`; malformed key, key that isn't two numbers → `401`; key made with another alphabet → `401`; key of a user without a stored key → `401`; right `user_id` with a wrong secret → `401`; the old key after `NewScreenKey` → `401`, the new key works, the user still has one row in `user_keys`; a valid `session` cookie without a key → `401`; `/web/goals/eink?key=...` redirects with the key kept
 
 ## Changelog
 
-- **07-12-26** — screen links: one Sqids key per user (`[user_id, secret]`, a random `secret`, secret alphabet from `SCREEN_KEY_ALPHABET`, `secret` of the user's one key in the new `user_keys` table, a new key replaces the row) opens `/web/progress`, `/web/achievements/eink` and `/web/plan/eink` through `ScreenMiddleware`, `401` without it, the fallback to user 1 removed; a new key revokes the old links, changing the alphabet revokes all (Overview, Architecture Diagrams, Database Schema, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)
+- **07-12-26** — the plan's calendar feed `/web/plan/feed.ics` is a screen page too (Overview, Architecture Diagrams, Go Code Structure, HTTP Handlers, E2E Tests). Screen links: one Sqids key per user (`[user_id, secret]`, a random `secret`, secret alphabet from `SCREEN_KEY_ALPHABET`, `secret` of the user's one key in the new `user_keys` table, a new key replaces the row) opens `/web/progress`, `/web/achievements/eink` and `/web/plan/eink` through `ScreenMiddleware`, `401` without it, the fallback to user 1 removed; a new key revokes the old links, changing the alphabet revokes all (Overview, Architecture Diagrams, Database Schema, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)
 - **29-11-26** — login without a safe `redirect` lands on `/web/plan` instead of `/web/design-system` (HTTP Handlers, E2E Tests)
 - **21-11-26** — one optional static confidential client from env vars (`OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_CLIENT_REDIRECT_URIS`) for clients without CIMD (Gemini); secret checked at the token endpoint via `client_secret_post`/`client_secret_basic`; no DCR (Overview, Architecture Diagrams, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)
 - **21-11-26** — login store moves from the `USERS` env var to the `users` table (bcrypt hashes, `profile-spec.md`); `USERS` retired, users moved by hand with SQL; `auth.User` removed (Overview, Database Schema, Go Code Structure, HTTP Handlers, Configuration, E2E Tests)

@@ -1,7 +1,8 @@
 // Package planning's tablet page: GET /web/plan shows the plan of the
-// period with done / done with a comment / skip on the current block, the
-// rest of the queue, achievements of the planned activities and quick diary
-// and idea forms; POST /web/plan/blocks/{id}/done and /skip act on a block.
+// period with done / done with a comment on the current block, the pending
+// blocks by slot with «↑» on active types, achievements of the planned activities and
+// quick diary and idea forms; POST /web/plan/blocks/{id}/done and /raise act
+// on a block, GET /web/plan/blocks/{id}/done is the calendar's done link.
 package planning
 
 import (
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +36,56 @@ var weekdaysRu = [...]string{"вс", "пн", "вт", "ср", "чт", "пт", "с
 func dayLabel(t time.Time, loc *time.Location) string {
 	t = t.In(loc)
 	return weekdaysRu[t.Weekday()] + " " + t.Format("02.01")
+}
+
+// slotLabel is «пн 07.12, 18:00–18:45» for a block with a slot, empty otherwise.
+func slotLabel(b domain.PlanBlock, loc *time.Location) string {
+	if b.StartsAt == nil || b.EndsAt == nil {
+		return ""
+	}
+	return dayLabel(*b.StartsAt, loc) + ", " + b.StartsAt.In(loc).Format("15:04") + "–" + b.EndsAt.In(loc).Format("15:04")
+}
+
+// planEndLabel is the plan's end as «сб 12.12, 19:00».
+func planEndLabel(plan *domain.Plan, loc *time.Location) string {
+	return dayLabel(plan.EndsAt, loc) + ", " + plan.EndsAt.In(loc).Format("15:04")
+}
+
+// buildDoneBanner is the banner of ?done={id}: nil for an unknown, pending or
+// another user's block.
+func buildDoneBanner(c *gin.Context, db gateways.DB, raw string, earlier bool, loc *time.Location) (*doneBanner, error) {
+	ctx := c.Request.Context()
+	userID := webui.CurrentUserID(c)
+	blockID, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return nil, nil
+	}
+	_, block, err := findBlock(ctx, db, userID, blockID)
+	if errors.Is(err, errBlockNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !block.Done() {
+		return nil, nil
+	}
+	point, err := db.GetProgress(ctx, *block.ProgressPointID, userID)
+	if err != nil {
+		return nil, err
+	}
+	banner := &doneBanner{Title: block.Title, Earlier: earlier}
+	if point != nil {
+		banner.Value = strconv.Itoa(point.Value)
+		if point.Value > 0 {
+			banner.Value = "+" + banner.Value
+		}
+		banner.Note = point.Note
+	}
+	if block.DoneAt != nil {
+		banner.DoneAt = dayLabel(*block.DoneAt, loc) + ", " + block.DoneAt.In(loc).Format("15:04")
+	}
+	return banner, nil
 }
 
 // blockMeta is «activity · step · priority» for one block.
@@ -69,52 +121,98 @@ type currentBlockData struct {
 	ID       int64
 	Title    string
 	Meta     string
+	Type     string
+	Slot     string
 	IdeaLine string
-	CanSkip  bool
 	Values   []valueOption
+	// FromBlock marks the done form of the block page, which an error re-renders.
+	FromBlock bool
+}
+
+// queueRow is one pending block in the plan page's lists.
+type queueRow struct {
+	ID       int64
+	Title    string
+	Activity string
+	Type     string
+	Priority string
+	Slot     string
+	Active   bool // the block's type is active: its type cell is highlighted
+	CanRaise bool
+	// PlanEnd, on the first block past the plan's end, is the «Конец плана»
+	// row before it, e.g. «сб 12.12, 19:00».
+	PlanEnd string
+}
+
+// doneBanner is the block just marked done, shown with ?done={id}.
+type doneBanner struct {
+	Title   string
+	Value   string
+	Note    string
+	Earlier bool
+	DoneAt  string
 }
 
 type planPageData struct {
 	Error   string
+	Banner  *doneBanner
 	HasPlan bool
 	Focus   string
 	EndsAt  string
 	Expired bool
 	Current *currentBlockData
 	AllDone bool
-	Queue   template.HTML
-	Done    template.HTML
-	Tiles   template.HTML
+	Queue   []queueRow
+	// ActiveNow names the active types, e.g. «quick 08:00–09:00».
+	ActiveNow string
+	Done      template.HTML
+	Tiles     template.HTML
 
 	DiaryActivityID int64
 	ReturnTo        string
 }
 
-const planPageSrc = `{{if .Error}}<p style="color: var(--pico-del-color)">{{.Error}}</p>{{end}}
-{{if .HasPlan}}<hgroup><h2>{{.Focus}}</h2><p>до {{.EndsAt}}</p></hgroup>
-{{if .Expired}}<article><strong>План истёк — подведи итоги и запланируй</strong></article>
-{{end}}{{with .Current}}<article>
-<header><strong>{{.Title}}</strong></header>
-<p>{{.Meta}}</p>
-{{if .IdeaLine}}<p><small>Идея: {{.IdeaLine}}</small></p>
-{{end}}<form method="POST" action="/web/plan/blocks/{{.ID}}/done"><button type="submit">Выполнено</button></form>
-<details>
-<summary>С комментарием</summary>
-<form method="POST" action="/web/plan/blocks/{{.ID}}/done">
-<label for="done-comment">Комментарий</label>
+const doneFormSrc = `{{define "doneForm"}}<form method="POST" action="/web/plan/blocks/{{.ID}}/done">
+{{if .FromBlock}}<input type="hidden" name="from" value="block">
+{{end}}<label for="done-comment">Комментарий</label>
 <textarea id="done-comment" name="comment" rows="3"></textarea>
 <label for="done-value">Значение</label>
 <select id="done-value" name="value">
 {{range .Values}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
 {{end}}</select>
 <button type="submit">Выполнено</button>
-</form>
+</form>{{end}}`
+
+const planPageSrc = `{{if .Error}}<p style="color: var(--pico-del-color)">{{.Error}}</p>{{end}}
+{{with .Banner}}<article>
+<header><strong>✓ Выполнено: {{.Title}}</strong></header>
+{{if .Earlier}}<p>уже было выполнено {{.DoneAt}}</p>
+{{end}}<p>Значение: {{.Value}}</p>
+<p style="white-space:pre-line">{{.Note}}</p>
+</article>
+{{end}}{{if .HasPlan}}<hgroup><h2>{{.Focus}}</h2><p>до {{.EndsAt}} · <a href="/web/plan/types">Типы блоков</a></p></hgroup>
+{{if .Expired}}<article><strong>План истёк — подведи итоги и запланируй</strong></article>
+{{end}}{{with .Current}}<article>
+<header><strong>{{.Title}}</strong></header>
+<p>{{.Meta}}</p>
+{{if or .Type .Slot}}<p>{{if .Type}}Тип: {{.Type}}{{if .Slot}} · {{end}}{{end}}{{.Slot}}</p>
+{{end}}{{if .IdeaLine}}<p><small>Идея: {{.IdeaLine}}</small></p>
+{{end}}<form method="POST" action="/web/plan/blocks/{{.ID}}/done"><button type="submit">Выполнено</button></form>
+<details>
+<summary>С комментарием</summary>
+{{template "doneForm" .}}
 </details>
-{{if .CanSkip}}<form method="POST" action="/web/plan/blocks/{{.ID}}/skip"><button type="submit" class="secondary">Пропустить</button></form>
-{{end}}</article>
+</article>
 {{else}}{{if .AllDone}}<article>Все блоки сделаны</article>
 {{end}}{{end}}{{if .Queue}}<h3>Очередь</h3>
-{{.Queue}}
+{{if .ActiveNow}}<p>Сейчас: <mark>{{.ActiveNow}}</mark></p>
+{{end}}<table>
+<thead><tr><th>Когда</th><th>Блок</th><th>Активность</th><th>Тип</th><th>Приоритет</th><th></th></tr></thead>
+<tbody>
+{{range .Queue}}{{if .PlanEnd}}<tr><td colspan="6"><strong>Конец плана {{.PlanEnd}}</strong></td></tr>
+{{end}}<tr><td>{{.Slot}}</td><td>{{.Title}}</td><td>{{.Activity}}</td><td>{{if .Active}}<mark>{{.Type}}</mark>{{else}}{{.Type}}{{end}}</td><td>{{.Priority}}</td><td>{{if .CanRaise}}<form method="POST" action="/web/plan/blocks/{{.ID}}/raise" style="margin:0"><button type="submit" class="outline secondary" title="Сделать первым в своём типе" style="margin:0;padding:0.1rem 0.6rem">↑</button></form>{{end}}</td></tr>
+{{end}}</tbody>
+</table>
 {{end}}{{if .Done}}<h3>Сделано</h3>
 {{.Done}}
 {{end}}{{else}}<p>Плана нет</p>
@@ -134,16 +232,28 @@ const planPageSrc = `{{if .Error}}<p style="color: var(--pico-del-color)">{{.Err
 <button type="submit">Сохранить идею</button>
 </form>`
 
-var planPageTemplate = template.Must(template.New("planPage").Parse(planPageSrc))
+var planPageTemplate = template.Must(template.Must(template.New("planPage").Parse(doneFormSrc)).Parse(planPageSrc))
 
-// PlanWebHandler renders GET /web/plan.
+// PlanWebHandler renders GET /web/plan; ?done={id} (and &earlier=1) shows
+// the banner of a block just marked done.
 func PlanWebHandler(c *gin.Context) {
 	renderPlanPage(c, "")
 }
 
+// donePagePath is the plan page with the banner of the block just marked.
+func donePagePath(blockID int64, earlier bool) string {
+	path := fmt.Sprintf("%s?done=%d", planPagePath, blockID)
+	if earlier {
+		path += "&earlier=1"
+	}
+	return path
+}
+
 // PlanBlockDoneWebHandler handles POST /web/plan/blocks/{id}/done: marks the
 // block done from the optional comment and value (default +1) through the
-// same path as mark_plan_block_done, then 303 to GET /web/plan.
+// same path as mark_plan_block_done, then 303 to GET /web/plan?done={id}.
+// Posted from the plan page and from the block page (from=block), which an
+// error re-renders.
 func PlanBlockDoneWebHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	db := gateways.DBFromContext(ctx)
@@ -155,27 +265,72 @@ func PlanBlockDoneWebHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
+	renderError := func(msg string) {
+		if c.PostForm("from") == "block" {
+			renderBlockPage(c, blockID, msg)
+			return
+		}
+		renderPlanPage(c, msg)
+	}
 
 	value := defaultDoneValue
 	if raw := strings.TrimSpace(c.PostForm("value")); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil {
-			renderPlanPage(c, "value must be a number")
+			renderError("value must be a number")
 			return
 		}
 		value = v
 	}
 
 	_, _, err := markBlockDone(ctx, db, webui.CurrentUserID(c), blockID, value, c.PostForm("comment"))
+	switch {
+	case err == nil:
+		c.Redirect(http.StatusSeeOther, donePagePath(blockID, false))
+	case errors.Is(err, errBlockNotFound):
+		c.String(http.StatusNotFound, "plan block not found")
+	default:
+		renderError(err.Error())
+	}
+}
+
+// PlanBlockDoneLinkWebHandler handles GET /web/plan/blocks/{id}/done, the
+// «Выполнено» link of a calendar event: marks a pending block done right
+// away (+1, note = title), then 303 to GET /web/plan?done={id}. An already
+// done block writes nothing and redirects with &earlier=1, so opening the
+// link twice doesn't add a second point.
+func PlanBlockDoneLinkWebHandler(c *gin.Context) {
+	ctx := c.Request.Context()
+	db := gateways.DBFromContext(ctx)
+	if db == nil {
+		c.String(http.StatusInternalServerError, "Database not available")
+		return
+	}
+	blockID, ok := blockIDParam(c)
+	if !ok {
+		return
+	}
+	userID := webui.CurrentUserID(c)
+
+	_, block, err := findBlock(ctx, db, userID, blockID)
 	if !handleBlockError(c, err) {
 		return
 	}
-	c.Redirect(http.StatusSeeOther, planPagePath)
+	if block.Done() {
+		c.Redirect(http.StatusSeeOther, donePagePath(blockID, true))
+		return
+	}
+
+	_, _, err = markBlockDone(ctx, db, userID, blockID, defaultDoneValue, "")
+	if !handleBlockError(c, err) {
+		return
+	}
+	c.Redirect(http.StatusSeeOther, donePagePath(blockID, false))
 }
 
-// PlanBlockSkipWebHandler handles POST /web/plan/blocks/{id}/skip: swaps the
-// block with the next pending one, then 303 to GET /web/plan.
-func PlanBlockSkipWebHandler(c *gin.Context) {
+// PlanBlockRaiseWebHandler handles POST /web/plan/blocks/{id}/raise: swaps
+// the block with the first pending block of its type, then 303 to GET /web/plan.
+func PlanBlockRaiseWebHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	db := gateways.DBFromContext(ctx)
 	if db == nil {
@@ -187,7 +342,7 @@ func PlanBlockSkipWebHandler(c *gin.Context) {
 		return
 	}
 
-	err := skipBlock(ctx, db, webui.CurrentUserID(c), blockID)
+	err := raiseBlock(ctx, db, webui.CurrentUserID(c), blockID)
 	if !handleBlockError(c, err) {
 		return
 	}
@@ -228,7 +383,7 @@ func renderPlanPage(c *gin.Context, formError string) {
 	userID := webui.CurrentUserID(c)
 	at := now()
 
-	loc, err := time.LoadLocation(displayTimezone)
+	loc, err := location()
 	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load timezone: %v", err)
 		return
@@ -246,6 +401,14 @@ func renderPlanPage(c *gin.Context, formError string) {
 	}
 
 	data := planPageData{Error: formError, DiaryActivityID: diaryActivityID, ReturnTo: planPagePath}
+	if raw := c.Query("done"); raw != "" {
+		banner, err := buildDoneBanner(c, db, raw, c.Query("earlier") == "1", loc)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "Failed to load block: %v", err)
+			return
+		}
+		data.Banner = banner
+	}
 	if plan != nil {
 		if err := fillPlanData(c, db, plan, at, loc, &data); err != nil {
 			c.String(http.StatusInternalServerError, "Failed to load plan: %v", err)
@@ -287,26 +450,19 @@ func fillPlanData(c *gin.Context, db gateways.DB, plan *domain.Plan, at time.Tim
 	data.EndsAt = dayLabel(plan.EndsAt, loc)
 	data.Expired = expired(plan, at)
 
-	var current *domain.PlanBlock
-	if !data.Expired {
-		current = currentBlock(plan)
-		data.AllDone = current == nil
-	}
-
-	var pending []domain.PlanBlock
-	for _, b := range plan.Blocks {
-		if !b.Done() && (current == nil || b.ID != current.ID) {
-			pending = append(pending, b)
-		}
-	}
+	current := CurrentBlock(plan, at)
+	data.AllDone = !data.Expired && current == nil
 
 	if current != nil {
 		data.Current = &currentBlockData{
-			ID:      current.ID,
-			Title:   current.Title,
-			Meta:    blockMeta(*current),
-			CanSkip: len(pending) > 0,
-			Values:  doneValueOptions(),
+			ID:     current.ID,
+			Title:  current.Title,
+			Meta:   blockMeta(*current),
+			Slot:   slotLabel(*current, loc),
+			Values: doneValueOptions(),
+		}
+		if current.TypeName != nil {
+			data.Current.Type = *current.TypeName
 		}
 		if current.IdeaID != nil {
 			idea, err := db.GetIdea(ctx, *current.IdeaID, userID)
@@ -319,15 +475,56 @@ func fillPlanData(c *gin.Context, db gateways.DB, plan *domain.Plan, at time.Tim
 		}
 	}
 
-	if len(pending) > 0 {
-		rows := make([]webui.TableRow, len(pending))
-		for i, b := range pending {
-			rows[i] = webui.TableRow{Cells: []string{b.Title, b.ActivityName, string(b.Priority)}}
+	// Every pending block of an open plan has a slot; one without (an expired
+	// plan, or past the search horizon) goes last.
+	var queue []domain.PlanBlock
+	for _, b := range plan.Blocks {
+		if !b.Done() && (current == nil || b.ID != current.ID) {
+			queue = append(queue, b)
 		}
-		data.Queue = webui.RenderTable(webui.TableData{
-			Columns: []webui.TableColumn{{Label: "Блок"}, {Label: "Активность"}, {Label: "Приоритет"}},
-			Rows:    rows,
-		})
+	}
+	sort.SliceStable(queue, func(i, j int) bool {
+		a, b := queue[i].StartsAt, queue[j].StartsAt
+		return a != nil && (b == nil || a.Before(*b))
+	})
+
+	var active []domain.PlanBlockType
+	if !data.Expired {
+		var err error
+		if active, err = activeTypes(ctx, db, userID, plan, at); err != nil {
+			return err
+		}
+	}
+	var activeNames []string
+	for _, t := range active {
+		if t.ID == 0 {
+			continue // the default type is left out of «Сейчас»
+		}
+		activeNames = append(activeNames, t.Name+" "+t.Schedule.WindowStart+"–"+t.Schedule.WindowEnd)
+	}
+	data.ActiveNow = strings.Join(activeNames, ", ")
+
+	endShown := false
+	for _, b := range queue {
+		first := firstPendingOfType(plan, typeKey(b))
+		isActiveType := isActive(active, typeKey(b))
+		row := queueRow{
+			ID:       b.ID,
+			Title:    b.Title,
+			Activity: b.ActivityName,
+			Priority: string(b.Priority),
+			Slot:     slotLabel(b, loc),
+			Active:   isActiveType,
+			CanRaise: isActiveType && first != nil && first.ID != b.ID,
+		}
+		if b.TypeName != nil {
+			row.Type = *b.TypeName
+		}
+		if !endShown && PastEnd(plan, b) {
+			row.PlanEnd = planEndLabel(plan, loc)
+			endShown = true
+		}
+		data.Queue = append(data.Queue, row)
 	}
 
 	var doneRows []webui.TableRow

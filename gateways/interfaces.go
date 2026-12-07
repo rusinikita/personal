@@ -122,10 +122,16 @@ type DB interface {
 
 	// Plan blocks
 	CreatePlanBlock(ctx context.Context, block *domain.PlanBlock) (int64, error)
-	ListPlanBlocks(ctx context.Context, planIDs []int64, userID int64) ([]domain.PlanBlock, error) // fills ActivityName, StepName, DoneAt; ordered by plan_id, position
-	UpdatePlanBlock(ctx context.Context, block *domain.PlanBlock) error                            // position, title, step_id, idea_id, priority, progress_point_id, updated_at
+	ListPlanBlocks(ctx context.Context, planIDs []int64, userID int64) ([]domain.PlanBlock, error) // fills ActivityName, StepName, TypeName, DoneAt; ordered by plan_id, position
+	UpdatePlanBlock(ctx context.Context, block *domain.PlanBlock) error                            // position, title, step_id, idea_id, type_id, priority, progress_point_id, updated_at
 	SwapPlanBlocks(ctx context.Context, blockID, otherBlockID int64, userID int64) error           // swaps position, sets updated_at, one transaction
 	DeletePlanBlock(ctx context.Context, blockID int64, userID int64) error
+
+	// Plan block types
+	CreatePlanBlockType(ctx context.Context, blockType *domain.PlanBlockType) (int64, error)
+	ListPlanBlockTypes(ctx context.Context, userID int64) ([]domain.PlanBlockType, error) // ordered by name
+	UpdatePlanBlockType(ctx context.Context, blockType *domain.PlanBlockType) error       // name, schedule, updated_at
+	DeletePlanBlockType(ctx context.Context, typeID int64, userID int64) error            // blocks keep, type_id set NULL
 
 	// Docs (see docs/functions/docs-spec.md)
 	CreateDoc(ctx context.Context, doc *domain.Doc) (int64, error)

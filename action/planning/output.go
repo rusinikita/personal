@@ -15,10 +15,14 @@ type BlockResult struct {
 	StepID          *int64 `json:"step_id,omitempty" jsonschema:"Step the block is narrowed to"`
 	StepName        string `json:"step_name,omitempty" jsonschema:"Step name"`
 	IdeaID          *int64 `json:"idea_id,omitempty" jsonschema:"Idea of a spike block"`
+	TypeID          *int64 `json:"type_id,omitempty" jsonschema:"Block type; absent for the built-in default type (type_name «default»)"`
+	TypeName        string `json:"type_name,omitempty" jsonschema:"Block type name"`
 	Title           string `json:"title" jsonschema:"What the block is, in the user's words"`
 	Priority        string `json:"priority" jsonschema:"vital, important or optional"`
 	ProgressPointID *int64 `json:"progress_point_id,omitempty" jsonschema:"Progress point the block was done as; absent while pending"`
 	DoneAt          string `json:"done_at,omitempty" jsonschema:"When the block was done (ISO8601)"`
+	StartsAt        string `json:"starts_at,omitempty" jsonschema:"Start of the block's slot (ISO8601), computed from its type at the time of the call; absent when it has no time"`
+	EndsAt          string `json:"ends_at,omitempty" jsonschema:"End of the block's slot (ISO8601)"`
 }
 
 // PlanResult is a plan with its blocks.
@@ -28,7 +32,7 @@ type PlanResult struct {
 	CreatedAt      string        `json:"created_at" jsonschema:"Start of the period (ISO8601)"`
 	EndsAt         string        `json:"ends_at" jsonschema:"End of the period (ISO8601)"`
 	Expired        bool          `json:"expired" jsonschema:"true when ends_at has passed: time to draw conclusions and plan the next period"`
-	CurrentBlockID *int64        `json:"current_block_id,omitempty" jsonschema:"First pending block in queue order; absent for an expired plan or when every block is done"`
+	CurrentBlockID *int64        `json:"current_block_id,omitempty" jsonschema:"The pending block whose slot is now or comes next (with no slots, the first pending one); absent for an expired plan or when every block is done"`
 	Blocks         []BlockResult `json:"blocks" jsonschema:"Blocks in queue order"`
 }
 
@@ -40,6 +44,7 @@ func blockToResult(b domain.PlanBlock) BlockResult {
 		ActivityName:    b.ActivityName,
 		StepID:          b.StepID,
 		IdeaID:          b.IdeaID,
+		TypeID:          b.TypeID,
 		Title:           b.Title,
 		Priority:        string(b.Priority),
 		ProgressPointID: b.ProgressPointID,
@@ -47,8 +52,15 @@ func blockToResult(b domain.PlanBlock) BlockResult {
 	if b.StepName != nil {
 		r.StepName = *b.StepName
 	}
+	if b.TypeName != nil {
+		r.TypeName = *b.TypeName
+	}
 	if b.DoneAt != nil {
 		r.DoneAt = b.DoneAt.Format(time.RFC3339)
+	}
+	if b.StartsAt != nil && b.EndsAt != nil {
+		r.StartsAt = b.StartsAt.Format(time.RFC3339)
+		r.EndsAt = b.EndsAt.Format(time.RFC3339)
 	}
 	return r
 }
@@ -65,10 +77,8 @@ func planToResult(plan *domain.Plan, at time.Time) PlanResult {
 	for i, b := range plan.Blocks {
 		r.Blocks[i] = blockToResult(b)
 	}
-	if !r.Expired {
-		if current := currentBlock(plan); current != nil {
-			r.CurrentBlockID = &current.ID
-		}
+	if current := CurrentBlock(plan, at); current != nil {
+		r.CurrentBlockID = &current.ID
 	}
 	return r
 }

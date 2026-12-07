@@ -33,3 +33,19 @@ CREATE TABLE IF NOT EXISTS plan_blocks (
     CONSTRAINT fk_plan_block_idea FOREIGN KEY (idea_id) REFERENCES ideas(id),
     CONSTRAINT fk_plan_block_point FOREIGN KEY (progress_point_id) REFERENCES activity_progress(id) ON DELETE SET NULL
 );
+
+-- Block types: how blocks are laid out in time (duration, weekly window,
+-- daily limit in the schedule JSONB). Blocks made before types keep type_id
+-- NULL and get no time.
+CREATE TABLE IF NOT EXISTS plan_block_types (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    name TEXT NOT NULL CHECK (name <> ''),
+    schedule JSONB NOT NULL CHECK (jsonb_typeof(schedule) = 'object'),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uq_plan_block_type_name UNIQUE (user_id, name)
+);
+
+ALTER TABLE plan_blocks ADD COLUMN IF NOT EXISTS type_id BIGINT REFERENCES plan_block_types(id) ON DELETE SET NULL;

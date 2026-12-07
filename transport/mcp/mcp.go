@@ -131,6 +131,10 @@ func Server(db gateways.DB, tg gateways.Telegram) *mcp.Server {
 	mcp.AddTool(server, &planning.DeletePlanBlockMCPDefinition, planning.DeletePlanBlock)
 	mcp.AddTool(server, &planning.MarkPlanBlockDoneMCPDefinition, planning.MarkPlanBlockDone)
 	mcp.AddTool(server, &planning.DeletePlanMCPDefinition, planning.DeletePlan)
+	mcp.AddTool(server, &planning.ListPlanBlockTypesMCPDefinition, planning.ListPlanBlockTypes)
+	mcp.AddTool(server, &planning.CreatePlanBlockTypeMCPDefinition, planning.CreatePlanBlockType)
+	mcp.AddTool(server, &planning.EditPlanBlockTypeMCPDefinition, planning.EditPlanBlockType)
+	mcp.AddTool(server, &planning.DeletePlanBlockTypeMCPDefinition, planning.DeletePlanBlockType)
 
 	// Docs
 	mcp.AddTool(server, &docs.ListDocsMCPDefinition, docs.ListDocs)

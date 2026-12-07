@@ -14,36 +14,6 @@ Remove the current achievements feature from MCP and the web (progress tracking 
 
 **Depends on:** `docs/functions/achievements-spec.md` (implemented), `docs/functions/profile-spec.md` (implemented)
 
-## 06-12-26 — Planning: plan blocks in the calendar as an .ics feed
-
-Lay plan blocks out in time by their type and serve them as an iCalendar feed, so they show in the calendar apps the user already uses (Google Calendar on the web and Android, macOS Calendar), linked to the block by id instead of by an `activity_id` in the event description.
-
-- **Block types in the profile:** the user sets up block types in profile settings: a name, a block duration, the weekly windows the type runs in (days of the week, start and end time) and an optional limit of blocks per day. The window says when blocks of the type may go, the limit says how many; without a limit the window is filled whole. E.g. "quick" 15 minutes on weekday mornings 08:00–09:00, at most 3 a day; "work" 60 minutes on weekdays 14:00–18:00; "personal" 45 minutes every day after 18:00, at most 1 a day.
-- **Type on a block:** a block gets a type instead of a time. The type is required for new blocks in `add_plan_blocks` and settable in `edit_plan_block`, but the column is nullable, so existing blocks keep working without one. A block without a type gets no time: it is listed on the plan screens without a day and time and stays off the calendar.
-- **Automatic layout from now, computed on every read:** each type has its own queue (the block order within the type), and the user changes only that order. On every request the system lays pending blocks of a type out in queue order into the type's windows, starting from the current time, not from the plan's start. Slots go back to back from the window start with the type's duration; a pending block takes the first slot that hasn't ended yet, a block doesn't cross the end of a window, and once a day has reached the type's limit the next block goes to the next day. The layout goes up to the plan's `ends_at`; a block that doesn't fit before it gets no time, like an untyped block. Where windows of two types overlap, the slot goes to the block with the higher `priority` (vital, then important, then optional), and on a tie to the block earlier in the plan. Nothing about time is stored, so a block that wasn't done slides to the next slot, and past the end of the window to the next day. E.g. "call the dentist" (quick, 08:00–09:00) is current in the morning; if it isn't done by 09:00 it moves to tomorrow morning, and the current block becomes "perf review" (work, from 14:00). A done block is shown at the slot it was done in (from its progress point's time and the type's duration).
-- **Date and time on the plan screens:** `GET /web/plan` and `GET /web/plan/eink` list pending blocks by their computed time instead of queue position, each with its day and time (e.g. «пн 07.12, 18:00–18:45»), from the same layout as the feed. The current block is the one whose slot is now or comes next; «Выполнено» stays only on the current block.
-- **Done feedback:** every done (the plan screen forms, the calendar «Выполнено» link and the «Выполнено с заметкой» page) redirects to `GET /web/plan?done={id}`. With `done` set the page shows a banner at the top with the block just marked: «✓ Выполнено: {title}», its value and note. When the calendar link opens an already done block, the banner says it was done earlier, with the time it was done. An unknown or another user's id in `done` is ignored.
-- **Feed:** a `GET` `.ics` feed with one VEVENT per laid-out block: `UID` built from the block id, title from the activity / step, ✓ in the title when done. Opened by a personal link with a key, no web session (related to 29-11-26 — Personal links for screen pages instead of the default user).
-- **Done links:** the event description has two links:
-  - «Выполнено»: `GET /web/plan/blocks/{id}/done` marks the block done right away (+1, note = title, the same validation and writes as `POST /web/plan/blocks/{id}/done`) and redirects to `GET /web/plan`, no extra tap. An already done block just redirects, so opening the link twice doesn't add a second point. Trade-off, accepted to try: a GET that writes can be triggered by a link preview or prefetch.
-  - «Выполнено с заметкой»: a page with the comment and value form, as «done with a comment» on the plan screen, posting to `POST /web/plan/blocks/{id}/done`.
-
-  Any pending block can be marked done this way, not only the current one; on the plan screen «Выполнено» stays only on the current block.
-- **Raise to the top instead of skip:** the «Пропустить» button and `POST /web/plan/blocks/{id}/skip` are removed. Every pending block except the first of its type gets a «Наверх» button: `POST /web/plan/blocks/{id}/raise` swaps it with the first pending block of the same type through `SwapPlanBlocks`, so the two blocks also swap their slots in the calendar. The event description links to `GET /web/plan` for this.
-- **Busy slots in the work calendar:** a Google Apps Script in the work account fetches the feed on a timer and copies each block into the primary calendar as a private "Busy" event (tagged with the `UID`, updated and deleted on later runs), because a calendar subscribed by URL doesn't count for free/busy. The script lives outside the repo; the feature doc only fixes the feed format it relies on. A ready-made script to check first: GAS-ICS-Sync.
-
-**Rejected (spike 06-12-26 with a mock `.ics` feed and a read-only CalDAV server):**
-- *Google Tasks* (API or Apps Script): the API keeps only the due date and drops the time, so a task can't sit in a time slot; not shown in macOS Calendar; tasks don't count for free/busy.
-- *Calendar API with OAuth or a service account*: needs a Google Cloud project; OAuth also needs a consent screen and token refresh (7-day tokens while the app is in testing).
-- *CalDAV server*: Google Calendar on the web can't connect it, Android needs DAVx⁵ or OneCalendar; macOS Calendar received the mock's VTODO but didn't show it.
-- *VTODO in the feed*: Google and macOS Calendar ignore tasks in a subscribed feed, so blocks go out as events.
-
-Known trade-off: Google refreshes a subscribed feed every few hours, so a done or a raise shows in Google with a delay (Apple Calendar can poll every 5 minutes).
-
-**Why:** a block is marked done only through the agent at the retro ("did / didn't"), and calendar slots are tied to blocks only by text in the event description. With the feed the calendar shows the plan itself and a block is marked done right from the event in any calendar app, without a third-party task service. Types put blocks into the right part of the day without placing each one by hand, and raising a block to the top is the one reorder the page needs (skip only swaps a block with the next one).
-
-**Depends on:** `docs/functions/planning-spec.md` (implemented)
-
 ## 02-11-26 — Learning: pronunciation audio for words
 
 A play button next to a word on the flashcard / review page, the vocabulary list and the word page, so the user hears how the term is pronounced (mainly Greek; terms of a plan without a language, like Kubernetes, have no audio).

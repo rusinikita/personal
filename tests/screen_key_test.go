@@ -41,6 +41,7 @@ func (s *IntegrationTestSuite) screenRouter() *gin.Engine {
 	r.GET("/web/achievements/eink", withDB, auth.ScreenMiddleware(), achievements.EinkDashboardWebHandler)
 	r.GET("/web/goals/eink", achievements.LegacyEinkRedirectWebHandler)
 	r.GET("/web/plan/eink", withDB, auth.ScreenMiddleware(), planning.EinkWebHandler)
+	r.GET("/web/plan/feed.ics", withDB, auth.ScreenMiddleware(), planning.FeedWebHandler)
 	return r
 }
 

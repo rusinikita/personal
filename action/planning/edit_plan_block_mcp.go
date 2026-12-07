@@ -23,6 +23,7 @@ Inputs:
 - priority: (optional) vital, important or optional
 - step_id: (optional) an active step of the block's activity; 0 clears it
 - idea_id: (optional) an idea in status spike; 0 clears it
+- type_id: (optional) another block type (list_plan_block_types); can't be cleared
 
 The activity can't change: delete the block and add a new one. A done block or a block of an ended plan fails.`,
 }
@@ -33,6 +34,7 @@ type EditPlanBlockInput struct {
 	Priority *string `json:"priority,omitempty" jsonschema:"vital, important or optional"`
 	StepID   *int64  `json:"step_id,omitempty" jsonschema:"Active step of the block's activity; 0 clears it"`
 	IdeaID   *int64  `json:"idea_id,omitempty" jsonschema:"Idea in status spike; 0 clears it"`
+	TypeID   *int64  `json:"type_id,omitempty" jsonschema:"Another block type; can't be cleared"`
 }
 
 type EditPlanBlockOutput struct {
@@ -50,8 +52,8 @@ func EditPlanBlock(ctx context.Context, _ *mcp.CallToolRequest, input EditPlanBl
 		return nil, EditPlanBlockOutput{}, fmt.Errorf("user_id not available in context")
 	}
 
-	if input.Title == nil && input.Priority == nil && input.StepID == nil && input.IdeaID == nil {
-		return nil, EditPlanBlockOutput{}, fmt.Errorf("at least one of title, priority, step_id or idea_id is required")
+	if input.Title == nil && input.Priority == nil && input.StepID == nil && input.IdeaID == nil && input.TypeID == nil {
+		return nil, EditPlanBlockOutput{}, fmt.Errorf("at least one of title, priority, step_id, idea_id or type_id is required")
 	}
 
 	plan, block, err := pendingBlock(ctx, db, userID, input.BlockID, now())
@@ -92,6 +94,13 @@ func EditPlanBlock(ctx context.Context, _ *mcp.CallToolRequest, input EditPlanBl
 			}
 			block.IdeaID = input.IdeaID
 		}
+	}
+
+	if input.TypeID != nil {
+		if _, err := getBlockType(ctx, db, userID, *input.TypeID); err != nil {
+			return nil, EditPlanBlockOutput{}, err
+		}
+		block.TypeID = input.TypeID
 	}
 
 	if err := db.UpdatePlanBlock(ctx, block); err != nil {

@@ -40,9 +40,74 @@ func (s *IntegrationTestSuite) planStep(ctx context.Context, activityID int64, n
 	return out.Step.ID
 }
 
-// createPlan creates a plan through create_plan.
+// allDaySchedule is a window over the whole day on every weekday, so slots
+// of its blocks don't depend on the clock.
+func allDaySchedule() domain.PlanBlockSchedule {
+	return domain.PlanBlockSchedule{DurationMinutes: 5, Weekdays: []int{1, 2, 3, 4, 5, 6, 7}, WindowStart: "00:00", WindowEnd: "23:59"}
+}
+
+// closedSchedule is a whole-day window on every weekday but today, so the
+// type is never active in a test.
+func closedSchedule() domain.PlanBlockSchedule {
+	loc, err := time.LoadLocation("Asia/Nicosia")
+	if err != nil {
+		panic(err)
+	}
+	today := int(time.Now().In(loc).Weekday())
+	if today == 0 {
+		today = 7
+	}
+	schedule := allDaySchedule()
+	schedule.Weekdays = nil
+	for d := 1; d <= 7; d++ {
+		if d != today {
+			schedule.Weekdays = append(schedule.Weekdays, d)
+		}
+	}
+	return schedule
+}
+
+// blockType creates a block type through create_plan_block_type.
+func (s *IntegrationTestSuite) blockType(ctx context.Context, name string, schedule domain.PlanBlockSchedule) int64 {
+	_, out, err := planning.CreatePlanBlockType(ctx, nil, planning.CreatePlanBlockTypeInput{Name: name, Schedule: schedule})
+	require.NoError(s.T(), err)
+	return out.Type.ID
+}
+
+// dayType is the user's all-day block type «день», created on first use.
+func (s *IntegrationTestSuite) dayType(ctx context.Context) int64 {
+	types, err := s.Repo().ListPlanBlockTypes(ctx, gateways.UserIDFromContext(ctx))
+	require.NoError(s.T(), err)
+	for _, t := range types {
+		if t.Name == "день" {
+			return t.ID
+		}
+	}
+	return s.blockType(ctx, "день", allDaySchedule())
+}
+
+// typed gives every block without a type the user's all-day type.
+func (s *IntegrationTestSuite) typed(ctx context.Context, blocks ...planning.BlockInput) []planning.BlockInput {
+	out := make([]planning.BlockInput, len(blocks))
+	for i, b := range blocks {
+		if b.TypeID == nil {
+			id := s.dayType(ctx)
+			b.TypeID = &id
+		}
+		out[i] = b
+	}
+	return out
+}
+
+func withType(b planning.BlockInput, typeID int64) planning.BlockInput {
+	b.TypeID = &typeID
+	return b
+}
+
+// createPlan creates a plan through create_plan; blocks without a type get
+// the all-day type.
 func (s *IntegrationTestSuite) createPlan(ctx context.Context, focus string, endsAt string, blocks ...planning.BlockInput) planning.PlanResult {
-	_, out, err := planning.CreatePlan(ctx, nil, planning.CreatePlanInput{Focus: focus, EndsAt: endsAt, Blocks: blocks})
+	_, out, err := planning.CreatePlan(ctx, nil, planning.CreatePlanInput{Focus: focus, EndsAt: endsAt, Blocks: s.typed(ctx, blocks...)})
 	require.NoError(s.T(), err)
 	return out.Plan
 }
@@ -129,6 +194,14 @@ func (s *IntegrationTestSuite) TestCreatePlan() {
 		assert.Equal(s.T(), "Доклад", plan.Blocks[1].ActivityName)
 		require.NotNil(s.T(), plan.CurrentBlockID)
 		assert.Equal(s.T(), plan.Blocks[0].ID, *plan.CurrentBlockID)
+		for _, b := range plan.Blocks {
+			require.NotNil(s.T(), b.TypeID)
+			assert.Equal(s.T(), s.dayType(ctx), *b.TypeID)
+			assert.Equal(s.T(), "день", b.TypeName)
+			assert.NotEmpty(s.T(), b.StartsAt)
+			assert.NotEmpty(s.T(), b.EndsAt)
+		}
+		assert.Less(s.T(), plan.Blocks[0].StartsAt, plan.Blocks[1].StartsAt)
 
 		stored := s.planBlocks(ctx, plan.ID)
 		assert.Equal(s.T(), []string{"Клуб", "Слайды", "Карточки", "Планирование"}, blockTitles(stored))
@@ -183,12 +256,14 @@ func (s *IntegrationTestSuite) TestCreatePlan() {
 			return b
 		}
 		good := planBlock(greek, "Хороший", "vital")
+		foreignType := s.blockType(otherCtx, "чужой", allDaySchedule())
 
 		cases := []struct {
 			name   string
 			input  planning.CreatePlanInput
 			errMsg string
 		}{
+			{"another user's type", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{withType(good, foreignType)}}, "block type"},
 			{"empty focus", planning.CreatePlanInput{Focus: " ", EndsAt: inDays(7), Blocks: []planning.BlockInput{good}}, "focus is required"},
 			{"ends_at in the past", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(-1), Blocks: []planning.BlockInput{good}}, "ends_at must be in the future"},
 			{"no blocks", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7)}, "blocks are required"},
@@ -208,7 +283,9 @@ func (s *IntegrationTestSuite) TestCreatePlan() {
 
 		for _, tc := range cases {
 			s.Run(tc.name, func() {
-				_, _, err := planning.CreatePlan(ctx, nil, tc.input)
+				input := tc.input
+				input.Blocks = s.typed(ctx, input.Blocks...)
+				_, _, err := planning.CreatePlan(ctx, nil, input)
 				require.Error(s.T(), err)
 				assert.Contains(s.T(), err.Error(), tc.errMsg)
 
@@ -270,6 +347,44 @@ func (s *IntegrationTestSuite) TestGetPlan() {
 		require.NoError(s.T(), err)
 		assert.True(s.T(), out.Plan.Expired)
 		assert.Equal(s.T(), []string{"Старый блок"}, resultTitles(out.Plan.Blocks))
+	})
+
+	s.Run("blocks carry their type and slot, the current block has the earliest slot", func() {
+		_, out, err := planning.GetPlan(ctx, nil, planning.GetPlanInput{})
+		require.NoError(s.T(), err)
+		second := out.Plan.Blocks[1]
+		assert.Equal(s.T(), "день", second.TypeName)
+		require.NotEmpty(s.T(), second.StartsAt)
+		starts, err := time.Parse(time.RFC3339, second.StartsAt)
+		require.NoError(s.T(), err)
+		ends, err := time.Parse(time.RFC3339, second.EndsAt)
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), 5*time.Minute, ends.Sub(starts))
+		assert.True(s.T(), ends.After(time.Now()))
+		assert.Equal(s.T(), second.ID, *out.Plan.CurrentBlockID)
+	})
+
+	s.Run("blocks without a type are of the default type: 60 min slots", func() {
+		defaultCtx := s.otherUserContext(s.otherUserContext(ctx))
+		activity := s.planActivity(defaultCtx, "Активность")
+		_, created, err := planning.CreatePlan(defaultCtx, nil, planning.CreatePlanInput{Focus: "По умолчанию", EndsAt: inDays(7),
+			Blocks: []planning.BlockInput{planBlock(activity, "A", "optional"), planBlock(activity, "B", "vital")}})
+		require.NoError(s.T(), err)
+
+		_, out, err := planning.GetPlan(defaultCtx, nil, planning.GetPlanInput{})
+		require.NoError(s.T(), err)
+		for _, b := range out.Plan.Blocks {
+			assert.Nil(s.T(), b.TypeID)
+			assert.Equal(s.T(), "default", b.TypeName)
+			require.NotEmpty(s.T(), b.StartsAt)
+			starts, err := time.Parse(time.RFC3339, b.StartsAt)
+			require.NoError(s.T(), err)
+			ends, err := time.Parse(time.RFC3339, b.EndsAt)
+			require.NoError(s.T(), err)
+			assert.Equal(s.T(), time.Hour, ends.Sub(starts))
+		}
+		require.NotNil(s.T(), out.Plan.CurrentBlockID)
+		assert.Contains(s.T(), []int64{created.Plan.Blocks[0].ID, created.Plan.Blocks[1].ID}, *out.Plan.CurrentBlockID)
 	})
 
 	s.Run("another user's plan fails", func() {
@@ -401,21 +516,39 @@ func (s *IntegrationTestSuite) TestAddPlanBlocks() {
 	plan := s.createPlan(ctx, "Фокус", inDays(7), planBlock(greek, "A", "vital"))
 
 	s.Run("appended at the end in the given order", func() {
-		_, out, err := planning.AddPlanBlocks(ctx, nil, planning.AddPlanBlocksInput{Blocks: []planning.BlockInput{
+		_, out, err := planning.AddPlanBlocks(ctx, nil, planning.AddPlanBlocksInput{Blocks: s.typed(ctx,
 			planBlock(greek, "B", "important"), planBlock(greek, "C", "optional"),
-		}})
+		)})
 		require.NoError(s.T(), err)
 		assert.Equal(s.T(), []string{"A", "B", "C"}, resultTitles(out.Plan.Blocks))
 		assert.Equal(s.T(), []string{"A", "B", "C"}, blockTitles(s.planBlocks(ctx, plan.ID)))
 	})
 
 	s.Run("an invalid block adds nothing", func() {
-		_, _, err := planning.AddPlanBlocks(ctx, nil, planning.AddPlanBlocksInput{Blocks: []planning.BlockInput{
+		_, _, err := planning.AddPlanBlocks(ctx, nil, planning.AddPlanBlocksInput{Blocks: s.typed(ctx,
 			planBlock(greek, "D", "vital"), planBlock(greek, "E", "never"),
-		}})
+		)})
 		require.Error(s.T(), err)
 		assert.Contains(s.T(), err.Error(), "invalid priority")
 		assert.Len(s.T(), s.planBlocks(ctx, plan.ID), 3)
+	})
+
+	s.Run("another user's type adds nothing", func() {
+		foreignType := s.blockType(s.otherUserContext(ctx), "чужой", allDaySchedule())
+		_, _, err := planning.AddPlanBlocks(ctx, nil, planning.AddPlanBlocksInput{Blocks: []planning.BlockInput{withType(planBlock(greek, "D", "vital"), foreignType)}})
+		require.Error(s.T(), err)
+		assert.Contains(s.T(), err.Error(), "block type")
+		assert.Len(s.T(), s.planBlocks(ctx, plan.ID), 3)
+	})
+
+	s.Run("no type_id → the default type", func() {
+		_, out, err := planning.AddPlanBlocks(ctx, nil, planning.AddPlanBlocksInput{Blocks: []planning.BlockInput{planBlock(greek, "D", "vital")}})
+		require.NoError(s.T(), err)
+		added := out.Plan.Blocks[len(out.Plan.Blocks)-1]
+		assert.Equal(s.T(), "D", added.Title)
+		assert.Nil(s.T(), added.TypeID)
+		assert.Equal(s.T(), "default", added.TypeName)
+		assert.NotEmpty(s.T(), added.StartsAt)
 	})
 
 	s.Run("an ended plan fails", func() {
@@ -425,7 +558,7 @@ func (s *IntegrationTestSuite) TestAddPlanBlocks() {
 		s.seedEndedPlan(endedCtx, "Прошлый", now.AddDate(0, 0, -7), now.Add(-time.Hour),
 			domain.PlanBlock{ActivityID: activity, Title: "A", Priority: domain.PlanBlockPriorityVital})
 
-		_, _, err := planning.AddPlanBlocks(endedCtx, nil, planning.AddPlanBlocksInput{Blocks: []planning.BlockInput{planBlock(activity, "B", "vital")}})
+		_, _, err := planning.AddPlanBlocks(endedCtx, nil, planning.AddPlanBlocksInput{Blocks: s.typed(endedCtx, planBlock(activity, "B", "vital"))})
 		require.Error(s.T(), err)
 		assert.Contains(s.T(), err.Error(), "no open plan")
 	})
@@ -473,12 +606,34 @@ func (s *IntegrationTestSuite) TestEditPlanBlock() {
 		assert.Nil(s.T(), after.IdeaID)
 	})
 
+	s.Run("changes the type", func() {
+		evening := s.blockType(ctx, "вечер", domain.PlanBlockSchedule{DurationMinutes: 45, Weekdays: []int{1, 2, 3, 4, 5, 6, 7}, WindowStart: "18:00", WindowEnd: "21:00"})
+		_, out, err := planning.EditPlanBlock(ctx, nil, planning.EditPlanBlockInput{BlockID: blockID, TypeID: &evening})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), "вечер", out.Block.TypeName)
+		assert.Equal(s.T(), &evening, s.planBlocks(ctx, plan.ID)[0].TypeID)
+	})
+
+	s.Run("sets a type on an untyped block", func() {
+		untyped := &domain.PlanBlock{UserID: gateways.UserIDFromContext(ctx), PlanID: plan.ID, Position: 3, ActivityID: greek, Title: "Без типа", Priority: domain.PlanBlockPriorityOptional}
+		_, err := s.Repo().CreatePlanBlock(ctx, untyped)
+		require.NoError(s.T(), err)
+
+		day := s.dayType(ctx)
+		_, out, err := planning.EditPlanBlock(ctx, nil, planning.EditPlanBlockInput{BlockID: untyped.ID, TypeID: &day})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), "день", out.Block.TypeName)
+		assert.NotEmpty(s.T(), out.Block.StartsAt)
+	})
+
+	foreignType := s.blockType(s.otherUserContext(ctx), "чужой", allDaySchedule())
 	cases := []struct {
 		name   string
 		input  planning.EditPlanBlockInput
 		errMsg string
 	}{
 		{"no fields", planning.EditPlanBlockInput{BlockID: blockID}, "at least one"},
+		{"another user's type", planning.EditPlanBlockInput{BlockID: blockID, TypeID: &foreignType}, "block type"},
 		{"done block", planning.EditPlanBlockInput{BlockID: doneID, Title: util.Ptr("X")}, "already done"},
 		{"step of another activity", planning.EditPlanBlockInput{BlockID: blockID, StepID: &talkStep}, "step"},
 		{"idea not in spike", planning.EditPlanBlockInput{BlockID: blockID, IdeaID: &inboxIdea}, "status spike"},
@@ -708,5 +863,169 @@ func (s *IntegrationTestSuite) TestDeletePlan() {
 		require.NoError(s.T(), err)
 		assert.Equal(s.T(), previous.ID, got.Plan.ID)
 		assert.True(s.T(), got.Plan.Expired)
+	})
+}
+
+func (s *IntegrationTestSuite) TestPlanBlockTypes_CreateAndList() {
+	ctx := s.Context()
+	greek := s.planActivity(ctx, "Греческий")
+	limit := 3
+	quick := s.blockType(ctx, "quick", domain.PlanBlockSchedule{DurationMinutes: 15, Weekdays: []int{5, 1, 3, 1}, WindowStart: "8:00", WindowEnd: "09:00", MaxPerDay: &limit})
+	work := s.blockType(ctx, "work", domain.PlanBlockSchedule{DurationMinutes: 60, Weekdays: []int{1, 2, 3, 4, 5}, WindowStart: "14:00", WindowEnd: "18:00"})
+	early := s.blockType(ctx, "zz early", domain.PlanBlockSchedule{DurationMinutes: 30, Weekdays: []int{6}, WindowStart: "06:00", WindowEnd: "07:00"})
+	s.blockType(s.otherUserContext(ctx), "чужой", allDaySchedule())
+
+	s.createPlan(ctx, "Фокус", inDays(7),
+		withType(planBlock(greek, "A", "vital"), work), withType(planBlock(greek, "B", "vital"), work), withType(planBlock(greek, "C", "vital"), quick))
+
+	_, out, err := planning.ListPlanBlockTypes(ctx, nil, planning.ListPlanBlockTypesInput{})
+	require.NoError(s.T(), err)
+	require.Len(s.T(), out.Types, 3)
+	assert.Equal(s.T(), []int64{early, quick, work}, []int64{out.Types[0].ID, out.Types[1].ID, out.Types[2].ID})
+	assert.Equal(s.T(), 0, out.Types[0].PendingBlocks)
+	assert.Equal(s.T(), 1, out.Types[1].PendingBlocks)
+	assert.Equal(s.T(), 2, out.Types[2].PendingBlocks)
+
+	stored := out.Types[1].Schedule
+	assert.Equal(s.T(), []int{1, 3, 5}, stored.Weekdays)
+	assert.Equal(s.T(), "08:00", stored.WindowStart)
+	require.NotNil(s.T(), stored.MaxPerDay)
+	assert.Equal(s.T(), 3, *stored.MaxPerDay)
+	assert.Nil(s.T(), out.Types[2].Schedule.MaxPerDay)
+}
+
+func (s *IntegrationTestSuite) TestPlanBlockTypes_Validation() {
+	ctx := s.Context()
+	s.blockType(ctx, "work", allDaySchedule())
+	zero := 0
+	sched := func(change func(*domain.PlanBlockSchedule)) domain.PlanBlockSchedule {
+		sc := allDaySchedule()
+		change(&sc)
+		return sc
+	}
+
+	cases := []struct {
+		name     string
+		typeName string
+		schedule domain.PlanBlockSchedule
+		errMsg   string
+	}{
+		{"empty name", " ", allDaySchedule(), "name is required"},
+		{"duplicate name", "work", allDaySchedule(), "already exists"},
+		{"the built-in default name", "Default", allDaySchedule(), "built-in type"},
+		{"duration below 5", "x", sched(func(sc *domain.PlanBlockSchedule) { sc.DurationMinutes = 4 }), "duration_minutes"},
+		{"duration above 480", "x", sched(func(sc *domain.PlanBlockSchedule) { sc.DurationMinutes = 481 }), "duration_minutes"},
+		{"no weekdays", "x", sched(func(sc *domain.PlanBlockSchedule) { sc.Weekdays = nil }), "weekdays are required"},
+		{"weekday outside 1-7", "x", sched(func(sc *domain.PlanBlockSchedule) { sc.Weekdays = []int{0} }), "invalid weekday"},
+		{"bad time", "x", sched(func(sc *domain.PlanBlockSchedule) { sc.WindowStart = "25:00" }), "window_start"},
+		{"start not before end", "x", sched(func(sc *domain.PlanBlockSchedule) { sc.WindowStart, sc.WindowEnd = "18:00", "18:00" }), "after window_start"},
+		{"window shorter than one block", "x", sched(func(sc *domain.PlanBlockSchedule) {
+			sc.DurationMinutes, sc.WindowStart, sc.WindowEnd = 60, "18:00", "18:30"
+		}), "shorter than one block"},
+		{"limit 0", "x", sched(func(sc *domain.PlanBlockSchedule) { sc.MaxPerDay = &zero }), "max_per_day"},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			_, _, err := planning.CreatePlanBlockType(ctx, nil, planning.CreatePlanBlockTypeInput{Name: tc.typeName, Schedule: tc.schedule})
+			require.Error(s.T(), err)
+			assert.Contains(s.T(), err.Error(), tc.errMsg)
+			types, err := s.Repo().ListPlanBlockTypes(ctx, gateways.UserIDFromContext(ctx))
+			require.NoError(s.T(), err)
+			assert.Len(s.T(), types, 1)
+		})
+	}
+}
+
+func (s *IntegrationTestSuite) TestPlanBlockTypes_Edit() {
+	ctx := s.Context()
+	limit := 2
+	sc := allDaySchedule()
+	sc.MaxPerDay = &limit
+	typeID := s.blockType(ctx, "quick", sc)
+	s.blockType(ctx, "work", allDaySchedule())
+	stored := func() domain.PlanBlockType {
+		types, err := s.Repo().ListPlanBlockTypes(ctx, gateways.UserIDFromContext(ctx))
+		require.NoError(s.T(), err)
+		for _, t := range types {
+			if t.ID == typeID {
+				return t
+			}
+		}
+		s.T().Fatal("type not found")
+		return domain.PlanBlockType{}
+	}
+
+	s.Run("name only keeps the schedule", func() {
+		_, out, err := planning.EditPlanBlockType(ctx, nil, planning.EditPlanBlockTypeInput{TypeID: typeID, Name: util.Ptr("быстрые")})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), "быстрые", out.Type.Name)
+		assert.Equal(s.T(), sc, stored().Schedule)
+	})
+
+	s.Run("a schedule without max_per_day replaces it and clears the limit", func() {
+		next := domain.PlanBlockSchedule{DurationMinutes: 15, Weekdays: []int{2, 5, 6, 7}, WindowStart: "18:00", WindowEnd: "21:00"}
+		_, _, err := planning.EditPlanBlockType(ctx, nil, planning.EditPlanBlockTypeInput{TypeID: typeID, Schedule: &next})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), "быстрые", stored().Name)
+		assert.Equal(s.T(), next, stored().Schedule)
+	})
+
+	cases := []struct {
+		name   string
+		ctx    context.Context
+		input  planning.EditPlanBlockTypeInput
+		errMsg string
+	}{
+		{"no fields", ctx, planning.EditPlanBlockTypeInput{TypeID: typeID}, "at least one"},
+		{"duplicate name", ctx, planning.EditPlanBlockTypeInput{TypeID: typeID, Name: util.Ptr("work")}, "already exists"},
+		{"the built-in default name", ctx, planning.EditPlanBlockTypeInput{TypeID: typeID, Name: util.Ptr("default")}, "built-in type"},
+		{"invalid schedule", ctx, planning.EditPlanBlockTypeInput{TypeID: typeID, Schedule: &domain.PlanBlockSchedule{DurationMinutes: 15}}, "weekdays are required"},
+		{"another user's type", s.otherUserContext(ctx), planning.EditPlanBlockTypeInput{TypeID: typeID, Name: util.Ptr("X")}, "not found"},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			before := stored()
+			_, _, err := planning.EditPlanBlockType(tc.ctx, nil, tc.input)
+			require.Error(s.T(), err)
+			assert.Contains(s.T(), err.Error(), tc.errMsg)
+			assert.Equal(s.T(), before, stored())
+		})
+	}
+}
+
+func (s *IntegrationTestSuite) TestPlanBlockTypes_Delete() {
+	ctx := s.Context()
+	greek := s.planActivity(ctx, "Греческий")
+	used := s.blockType(ctx, "used", allDaySchedule())
+	old := s.blockType(ctx, "old", allDaySchedule())
+	now := time.Now().UTC()
+
+	ended := s.seedEndedPlan(ctx, "Прошлый", now.AddDate(0, 0, -14), now.AddDate(0, 0, -7),
+		domain.PlanBlock{ActivityID: greek, Title: "Старый", Priority: domain.PlanBlockPriorityVital, TypeID: &old})
+	open := s.createPlan(ctx, "Текущий", inDays(7), withType(planBlock(greek, "A", "vital"), used))
+
+	s.Run("a type with pending blocks of the open plan fails", func() {
+		_, _, err := planning.DeletePlanBlockType(ctx, nil, planning.DeletePlanBlockTypeInput{TypeID: used})
+		require.Error(s.T(), err)
+		assert.Contains(s.T(), err.Error(), "has 1 pending blocks")
+		assert.Equal(s.T(), &used, s.planBlocks(ctx, open.ID)[0].TypeID)
+	})
+
+	s.Run("another user's type fails", func() {
+		_, _, err := planning.DeletePlanBlockType(s.otherUserContext(ctx), nil, planning.DeletePlanBlockTypeInput{TypeID: old})
+		require.Error(s.T(), err)
+		assert.Contains(s.T(), err.Error(), "not found")
+	})
+
+	s.Run("blocks of ended plans become untyped", func() {
+		_, out, err := planning.DeletePlanBlockType(ctx, nil, planning.DeletePlanBlockTypeInput{TypeID: old})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), old, out.DeletedTypeID)
+		assert.Nil(s.T(), s.planBlocks(ctx, ended.ID)[0].TypeID)
+
+		_, list, err := planning.ListPlanBlockTypes(ctx, nil, planning.ListPlanBlockTypesInput{})
+		require.NoError(s.T(), err)
+		require.Len(s.T(), list.Types, 1)
+		assert.Equal(s.T(), used, list.Types[0].ID)
 	})
 }
