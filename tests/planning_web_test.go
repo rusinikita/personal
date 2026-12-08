@@ -542,7 +542,7 @@ func (s *IntegrationTestSuite) TestPlanBlockRaiseWeb() {
 		{"the first pending block of its type", ids["D"], "already the first pending block"},
 		{"the only block of another type", ids["X"], "already the first pending block"},
 		{"the first pending default block", untyped.ID, "already the first pending block"},
-		{"a block of a type whose window isn't open", ids["K2"], "window of its type is closed now"},
+		{"a block of a type whose window isn't open", ids["K2"], "be raised now: only blocks of an open window"},
 		{"a done block", ids["A"], "already done"},
 	}
 	for _, tc := range cases {
@@ -692,4 +692,23 @@ func (s *IntegrationTestSuite) TestPlanWeb_PastEnd() {
 
 	eink := serve(s.screenRouter(), http.MethodGet, "/web/plan/eink?key="+s.screenKey(ctx), nil).Body.String()
 	assert.Contains(s.T(), eink, "<li><strong>"+endLabel+"</strong></li>\n                <li>"+s.planSlot(shown["После конца"])+" · После конца · vital</li>")
+}
+
+func (s *IntegrationTestSuite) TestPlanWeb_NextWindow() {
+	ctx := s.Context()
+	greek := s.planActivity(ctx, "Греческий")
+	closed := s.blockType(ctx, "закрыт", closedSchedule())
+	s.createPlan(ctx, "Завтра", inDays(7),
+		withType(planBlock(greek, "K1", "vital"), closed),
+		withType(planBlock(greek, "K2", "vital"), closed),
+		withType(planBlock(greek, "K3", "vital"), closed))
+	shown := s.shownBlocks(ctx)
+	tomorrow := time.Now().In(s.nicosia()).AddDate(0, 0, 1)
+
+	html := serve(s.planRouter(ctx), http.MethodGet, "/web/plan", nil).Body.String()
+	assert.Contains(s.T(), html, "<p>Дальше: <mark>закрыт "+s.planDay(tomorrow)+" 00:00–23:59</mark></p>", "between windows the next one is named")
+	assert.Contains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/raise"`, shown["K3"].ID), "the next window's blocks can be raised")
+
+	w := serve(s.planRouter(ctx), http.MethodPost, fmt.Sprintf("/web/plan/blocks/%d/raise", shown["K3"].ID), url.Values{})
+	assert.Equal(s.T(), http.StatusSeeOther, w.Code)
 }

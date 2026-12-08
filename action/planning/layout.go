@@ -304,38 +304,112 @@ func CurrentBlock(plan *domain.Plan, now time.Time) *domain.PlanBlock {
 	return firstPending
 }
 
-// ActiveTypes are the types whose window is open at now: today is one of its
-// weekdays, now is within the window (start ≤ now < end) and the type hasn't
-// reached its daily limit with the plan's blocks done today. The default type
-// (ID 0) is one of the candidates. Sorted by window start, then id; empty
-// when no window is open. Pure: no DB, no clock.
-func ActiveTypes(plan *domain.Plan, types []domain.PlanBlockType, now time.Time, loc *time.Location) []domain.PlanBlockType {
-	local := now.In(loc)
-	today := dayKey(now, loc)
-	doneToday := map[int64]int{}
+// doneByDay counts the plan's done blocks per type per Nicosia day.
+func doneByDay(plan *domain.Plan, loc *time.Location) map[int64]map[string]int {
+	done := map[int64]map[string]int{}
 	for _, b := range plan.Blocks {
-		if b.Done() && b.DoneAt != nil && dayKey(*b.DoneAt, loc) == today {
-			doneToday[typeKey(b)]++
+		if !b.Done() || b.DoneAt == nil {
+			continue
+		}
+		key := typeKey(b)
+		if done[key] == nil {
+			done[key] = map[string]int{}
+		}
+		done[key][dayKey(*b.DoneAt, loc)]++
+	}
+	return done
+}
+
+// windowOn is the type's window on the day of day (in loc), false when the
+// type has no window that weekday or has reached its limit that day.
+func windowOn(w typeWindow, typeID int64, day time.Time, done map[int64]map[string]int, loc *time.Location) (slot, bool) {
+	local := day.In(loc)
+	if !w.weekdays[isoWeekday(local)] {
+		return slot{}, false
+	}
+	if w.maxPerDay > 0 && done[typeID][dayKey(local, loc)] >= w.maxPerDay {
+		return slot{}, false
+	}
+	return slot{
+		start: time.Date(local.Year(), local.Month(), local.Day(), w.start/60, w.start%60, 0, 0, loc),
+		end:   time.Date(local.Year(), local.Month(), local.Day(), w.end/60, w.end%60, 0, 0, loc),
+	}, true
+}
+
+// NextWindowStart is when the type's window next opens after now, on a day it
+// isn't at its limit with the plan's done blocks; false when not within a week.
+func NextWindowStart(plan *domain.Plan, t domain.PlanBlockType, now time.Time, loc *time.Location) (time.Time, bool) {
+	w, ok := parseWindow(t)
+	if !ok {
+		return time.Time{}, false
+	}
+	done := doneByDay(plan, loc)
+	local := now.In(loc)
+	for i := 0; i <= 7; i++ {
+		day := time.Date(local.Year(), local.Month(), local.Day()+i, 12, 0, 0, 0, loc)
+		if win, ok := windowOn(w, t.ID, day, done, loc); ok && win.start.After(now) {
+			return win.start, true
 		}
 	}
+	return time.Time{}, false
+}
 
-	var active []domain.PlanBlockType
-	starts := map[int64]int{}
-	for _, t := range withDefault(types) {
+// ActiveTypes are the active types at now (see Overview in the planning
+// spec): the user's types with pending blocks in the plan whose window is
+// open (today is one of its weekdays, start ≤ now < end, not at its daily
+// limit with the plan's blocks done today); when there are none, the ones
+// with pending blocks whose window opens next, with next = true. The default
+// type (ID 0) is added while its window is open and it isn't at its limit,
+// but doesn't count as an open window. Sorted by window start, then id.
+// Pure: no DB, no clock.
+func ActiveTypes(plan *domain.Plan, types []domain.PlanBlockType, now time.Time, loc *time.Location) (active []domain.PlanBlockType, next bool) {
+	done := doneByDay(plan, loc)
+	pending := map[int64]bool{}
+	for _, b := range plan.Blocks {
+		if !b.Done() {
+			pending[typeKey(b)] = true
+		}
+	}
+	isOpen := func(t domain.PlanBlockType) bool {
 		w, ok := parseWindow(t)
-		if !ok || !w.weekdays[isoWeekday(local)] {
-			continue
+		if !ok {
+			return false
 		}
-		start := time.Date(local.Year(), local.Month(), local.Day(), w.start/60, w.start%60, 0, 0, loc)
-		end := time.Date(local.Year(), local.Month(), local.Day(), w.end/60, w.end%60, 0, 0, loc)
-		if now.Before(start) || !now.Before(end) {
-			continue
+		win, ok := windowOn(w, t.ID, now, done, loc)
+		return ok && !now.Before(win.start) && now.Before(win.end)
+	}
+
+	for _, t := range types {
+		if pending[t.ID] && isOpen(t) {
+			active = append(active, t)
 		}
-		if w.maxPerDay > 0 && doneToday[t.ID] >= w.maxPerDay {
-			continue
+	}
+	if len(active) == 0 {
+		var earliest time.Time
+		for _, t := range types {
+			if !pending[t.ID] {
+				continue
+			}
+			start, ok := NextWindowStart(plan, t, now, loc)
+			switch {
+			case !ok:
+			case earliest.IsZero() || start.Before(earliest):
+				earliest, active = start, []domain.PlanBlockType{t}
+			case start.Equal(earliest):
+				active = append(active, t)
+			}
 		}
-		starts[t.ID] = w.start
-		active = append(active, t)
+		next = len(active) > 0
+	}
+	if def := DefaultType(); isOpen(def) {
+		active = append(active, def)
+	}
+
+	starts := map[int64]int{}
+	for _, t := range active {
+		if w, ok := parseWindow(t); ok {
+			starts[t.ID] = w.start
+		}
 	}
 	sort.SliceStable(active, func(i, j int) bool {
 		if starts[active[i].ID] != starts[active[j].ID] {
@@ -343,5 +417,5 @@ func ActiveTypes(plan *domain.Plan, types []domain.PlanBlockType, now time.Time,
 		}
 		return active[i].ID < active[j].ID
 	})
-	return active
+	return active, next
 }

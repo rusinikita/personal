@@ -238,40 +238,74 @@ func (s *IntegrationTestSuite) TestLayOut_CurrentBlock() {
 }
 
 func (s *IntegrationTestSuite) TestLayOut_ActiveTypes() {
-	active := func(now time.Time, blocks ...domain.PlanBlock) []string {
+	// active lays the blocks into a plan and returns the active type names
+	// and whether they are the next window.
+	active := func(now time.Time, blocks ...domain.PlanBlock) ([]string, bool) {
 		plan := &domain.Plan{EndsAt: s.at(21, 0, 0), Blocks: blocks}
+		types, next := planning.ActiveTypes(plan, layoutTypes(), now, s.nicosia())
 		var names []string
-		for _, t := range planning.ActiveTypes(plan, layoutTypes(), now, s.nicosia()) {
+		for _, t := range types {
 			names = append(names, t.Name)
 		}
-		return names
+		return names, next
+	}
+	pending := func(typeIDs ...int64) []domain.PlanBlock {
+		var blocks []domain.PlanBlock
+		for i, typeID := range typeIDs {
+			blocks = append(blocks, layoutBlock(int64(i+1), typeID, "vital"))
+		}
+		return blocks
+	}
+	check := func(names []string, next bool, now time.Time, blocks ...domain.PlanBlock) {
+		s.T().Helper()
+		gotNames, gotNext := active(now, blocks...)
+		assert.Equal(s.T(), names, gotNames)
+		assert.Equal(s.T(), next, gotNext)
 	}
 
-	s.Run("the type whose window is open now, default (00:00) first", func() {
-		assert.Equal(s.T(), []string{"default", "quick"}, active(s.at(7, 8, 30)))
-		assert.Equal(s.T(), []string{"default", "quick"}, active(s.at(7, 8, 0)), "the window start is in")
+	s.Run("an open window with pending blocks, default (00:00) first", func() {
+		check([]string{"default", "quick"}, false, s.at(7, 8, 30), pending(quickType, workType)...)
+		check([]string{"default", "quick"}, false, s.at(7, 8, 0), pending(quickType)...)
 	})
 
-	s.Run("both of two overlapping windows, by window start", func() {
-		assert.Equal(s.T(), []string{"default", "work", "short"}, active(s.at(7, 15, 0)))
+	s.Run("both of two overlapping windows", func() {
+		check([]string{"default", "work", "short"}, false, s.at(7, 15, 0), pending(workType, shortType)...)
 	})
 
-	s.Run("the window end is out", func() {
-		assert.Equal(s.T(), []string{"default"}, active(s.at(7, 9, 0)))
-		assert.Empty(s.T(), active(s.at(7, 23, 59)), "default ends at 23:59")
+	s.Run("an open window without pending blocks doesn't count: the next window is active", func() {
+		check([]string{"default", "personal"}, true, s.at(7, 8, 30), pending(personalType)...)
 	})
 
-	s.Run("off today's weekdays", func() {
-		assert.Equal(s.T(), []string{"default", "personal"}, active(s.at(7, 19, 0)), "weekend is Tue, Fri–Sun; the 7th is Monday")
-		assert.Equal(s.T(), []string{"default", "personal", "weekend"}, active(s.at(8, 19, 0)))
-		assert.Equal(s.T(), []string{"default"}, active(s.at(12, 8, 30)), "quick is Mon–Fri; the 12th is Saturday")
+	s.Run("between windows the next one is active", func() {
+		check([]string{"default", "personal"}, true, s.at(7, 12, 0), pending(quickType, personalType)...)
+		check([]string{"default", "quick"}, true, s.at(7, 9, 0), pending(quickType)...)
 	})
 
-	s.Run("a type at its daily limit isn't active, blocks done on another day don't count", func() {
-		assert.Equal(s.T(), []string{"default"}, active(s.at(7, 19, 0), doneAt(layoutBlock(1, personalType, "vital"), s.at(7, 18, 10))))
-		assert.Equal(s.T(), []string{"default", "personal"}, active(s.at(7, 19, 0), doneAt(layoutBlock(1, personalType, "vital"), s.at(6, 18, 10))))
-		assert.Equal(s.T(), []string{"personal"}, active(s.at(7, 19, 0),
-			doneAt(layoutBlock(1, 0, "vital"), s.at(7, 10, 0)), doneAt(layoutBlock(2, 0, "vital"), s.at(7, 11, 0))), "two default blocks done today")
+	s.Run("pending default blocks don't count as an open window", func() {
+		check([]string{"default", "personal"}, true, s.at(7, 12, 0), pending(0, personalType)...)
+	})
+
+	s.Run("windows opening at the same time are both next", func() {
+		check([]string{"default", "personal", "weekend"}, true, s.at(8, 12, 0), pending(personalType, weekendType)...)
+	})
+
+	s.Run("the next window on a later day, skipping days off and days at the limit", func() {
+		check([]string{"default", "quick"}, true, s.at(7, 9, 30), pending(quickType)...)
+		check([]string{"default", "quick"}, true, s.at(12, 8, 30), pending(quickType)...)
+
+		blocks := append(pending(personalType), doneAt(layoutBlock(9, personalType, "vital"), s.at(7, 18, 10)))
+		check([]string{"default", "personal"}, true, s.at(7, 19, 0), blocks...)
+		plan := &domain.Plan{EndsAt: s.at(21, 0, 0), Blocks: blocks}
+		start, ok := planning.NextWindowStart(plan, layoutTypes()[2], s.at(7, 19, 0), s.nicosia())
+		require.True(s.T(), ok)
+		assert.Equal(s.T(), s.at(8, 18, 0), start, "today is at its limit")
+	})
+
+	s.Run("no pending typed blocks: only default, unless at its limit or closed", func() {
+		check([]string{"default"}, false, s.at(7, 12, 0), pending(0)...)
+		check(nil, false, s.at(7, 12, 0),
+			doneAt(layoutBlock(1, 0, "vital"), s.at(7, 10, 0)), doneAt(layoutBlock(2, 0, "vital"), s.at(7, 11, 0)))
+		check(nil, false, s.at(7, 23, 59))
 	})
 }
 

@@ -163,10 +163,12 @@ type planPageData struct {
 	Current *currentBlockData
 	AllDone bool
 	Queue   []queueRow
-	// ActiveNow names the active types, e.g. «quick 08:00–09:00».
-	ActiveNow string
-	Done      template.HTML
-	Tiles     template.HTML
+	// ActiveNow names the active types, e.g. «quick 08:00–09:00», after
+	// ActiveLabel: «Сейчас» for open windows, «Дальше» for the next one.
+	ActiveLabel string
+	ActiveNow   string
+	Done        template.HTML
+	Tiles       template.HTML
 
 	DiaryActivityID int64
 	ReturnTo        string
@@ -205,7 +207,7 @@ const planPageSrc = `{{if .Error}}<p style="color: var(--pico-del-color)">{{.Err
 </article>
 {{else}}{{if .AllDone}}<article>Все блоки сделаны</article>
 {{end}}{{end}}{{if .Queue}}<h3>Очередь</h3>
-{{if .ActiveNow}}<p>Сейчас: <mark>{{.ActiveNow}}</mark></p>
+{{if .ActiveNow}}<p>{{.ActiveLabel}}: <mark>{{.ActiveNow}}</mark></p>
 {{end}}<table>
 <thead><tr><th>Когда</th><th>Блок</th><th>Активность</th><th>Тип</th><th>Приоритет</th><th></th></tr></thead>
 <tbody>
@@ -489,18 +491,29 @@ func fillPlanData(c *gin.Context, db gateways.DB, plan *domain.Plan, at time.Tim
 	})
 
 	var active []domain.PlanBlockType
+	next := false
 	if !data.Expired {
 		var err error
-		if active, err = activeTypes(ctx, db, userID, plan, at); err != nil {
+		if active, next, err = activeTypes(ctx, db, userID, plan, at); err != nil {
 			return err
 		}
+	}
+	data.ActiveLabel = "Сейчас"
+	if next {
+		data.ActiveLabel = "Дальше"
 	}
 	var activeNames []string
 	for _, t := range active {
 		if t.ID == 0 {
-			continue // the default type is left out of «Сейчас»
+			continue // the default type is left out of the line
 		}
-		activeNames = append(activeNames, t.Name+" "+t.Schedule.WindowStart+"–"+t.Schedule.WindowEnd)
+		name := t.Name + " "
+		if next {
+			if start, ok := NextWindowStart(plan, t, at, loc); ok {
+				name += dayLabel(start, loc) + " "
+			}
+		}
+		activeNames = append(activeNames, name+t.Schedule.WindowStart+"–"+t.Schedule.WindowEnd)
 	}
 	data.ActiveNow = strings.Join(activeNames, ", ")
 

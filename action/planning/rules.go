@@ -350,18 +350,19 @@ func markBlockDone(ctx context.Context, db gateways.DB, userID, blockID int64, v
 	return &plan.Blocks[blockIndex(plan, blockID)], point, nil
 }
 
-// activeTypes are the user's types whose window is open at the time, by the
-// plan's done blocks (see ActiveTypes).
-func activeTypes(ctx context.Context, db gateways.DB, userID int64, plan *domain.Plan, at time.Time) ([]domain.PlanBlockType, error) {
+// activeTypes are the plan's active types at the time (see ActiveTypes); next
+// reports that they are the next window, not an open one.
+func activeTypes(ctx context.Context, db gateways.DB, userID int64, plan *domain.Plan, at time.Time) (active []domain.PlanBlockType, next bool, err error) {
 	types, err := db.ListPlanBlockTypes(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load block types: %w", err)
+		return nil, false, fmt.Errorf("failed to load block types: %w", err)
 	}
 	loc, err := location()
 	if err != nil {
-		return nil, fmt.Errorf("failed to load timezone: %w", err)
+		return nil, false, fmt.Errorf("failed to load timezone: %w", err)
 	}
-	return ActiveTypes(plan, types, at, loc), nil
+	active, next = ActiveTypes(plan, types, at, loc)
+	return active, next, nil
 }
 
 func isActive(active []domain.PlanBlockType, typeID int64) bool {
@@ -391,12 +392,12 @@ func raiseBlock(ctx context.Context, db gateways.DB, userID, blockID int64) erro
 	if err != nil {
 		return err
 	}
-	active, err := activeTypes(ctx, db, userID, plan, now())
+	active, _, err := activeTypes(ctx, db, userID, plan, now())
 	if err != nil {
 		return err
 	}
 	if !isActive(active, typeKey(*block)) {
-		return fmt.Errorf("block %d «%s» can't be raised: the window of its type is closed now", block.ID, block.Title)
+		return fmt.Errorf("block %d «%s» can't be raised now: only blocks of an open window, or between windows of the next one, can", block.ID, block.Title)
 	}
 	first := firstPendingOfType(plan, typeKey(*block))
 	if first.ID == block.ID {
