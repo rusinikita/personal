@@ -83,6 +83,8 @@ The backlog is also the active steps of activity 70 «Еженедельное �
 
 ## Feature Document Convention
 
+**Language:** feature documents are written in English. Don't use Russian words for terms, names of concepts or explanations (no «влёт»-style glosses). Russian is kept only where it is literal data: UI strings the page shows and names of the user's own objects (activities, documents).
+
 ### Feature Document Template
 
 ```markdown
