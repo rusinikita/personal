@@ -23,6 +23,7 @@ type BlockResult struct {
 	DoneAt          string `json:"done_at,omitempty" jsonschema:"When the block was done (ISO8601)"`
 	StartsAt        string `json:"starts_at,omitempty" jsonschema:"Start of the block's slot (ISO8601), computed from its type at the time of the call; absent when it has no time"`
 	EndsAt          string `json:"ends_at,omitempty" jsonschema:"End of the block's slot (ISO8601)"`
+	CreatedAt       string `json:"created_at" jsonschema:"When the block was added to the plan (ISO8601)"`
 }
 
 // PlanResult is a plan with its blocks.
@@ -48,6 +49,7 @@ func blockToResult(b domain.PlanBlock) BlockResult {
 		Title:           b.Title,
 		Priority:        string(b.Priority),
 		ProgressPointID: b.ProgressPointID,
+		CreatedAt:       b.CreatedAt.Format(time.RFC3339),
 	}
 	if b.StepName != nil {
 		r.StepName = *b.StepName

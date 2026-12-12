@@ -234,8 +234,18 @@ func (s *IntegrationTestSuite) TestCreatePlan() {
 		assert.Equal(s.T(), idea, *plan.Blocks[0].IdeaID)
 	})
 
-	s.Run("fails and writes nothing on invalid input", func() {
+	s.Run("a block on a paused activity", func() {
 		paused := s.seedActivity(ctx, "Пауза", domain.ProgressTypeHabitProgress, domain.ActivityStatusPaused, time.Now().AddDate(0, 0, -1))
+
+		plan := s.createPlan(ctx, "Влёт", inDays(7), planBlock(paused, "Письмо в банк", "important"))
+
+		require.Len(s.T(), plan.Blocks, 1)
+		assert.Equal(s.T(), paused, plan.Blocks[0].ActivityID)
+	})
+
+	s.Run("fails and writes nothing on invalid input", func() {
+		finished := s.seedActivity(ctx, "Завершена", domain.ProgressTypeHabitProgress, domain.ActivityStatusFinished, time.Now().AddDate(0, 0, -1))
+		dropped := s.seedActivity(ctx, "Брошена", domain.ProgressTypeHabitProgress, domain.ActivityStatusDropped, time.Now().AddDate(0, 0, -1))
 		otherCtx := s.otherUserContext(ctx)
 		foreign := s.planActivity(otherCtx, "Чужая")
 		talkStep := s.planStep(ctx, talk, "Шаг доклада", "one_time")
@@ -270,7 +280,8 @@ func (s *IntegrationTestSuite) TestCreatePlan() {
 			{"empty title", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{good, planBlock(greek, " ", "vital")}}, "block 2: block title is required"},
 			{"unknown priority", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{planBlock(greek, "B", "urgent")}}, "invalid priority"},
 			{"another user's activity", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{planBlock(foreign, "B", "vital")}}, "not found"},
-			{"paused activity", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{planBlock(paused, "B", "vital")}}, "is not active"},
+			{"finished activity", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{planBlock(finished, "B", "vital")}}, "only an active or paused activity"},
+			{"dropped activity", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{planBlock(dropped, "B", "vital")}}, "only an active or paused activity"},
 			{"step of another activity", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{withStep(talkStep)}}, "step"},
 			{"step not active", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{withStep(finishedStep)}}, "is not active"},
 			{"idea not in spike", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{withIdea(inboxIdea)}}, "status spike"},
@@ -362,6 +373,19 @@ func (s *IntegrationTestSuite) TestGetPlan() {
 		assert.Equal(s.T(), 5*time.Minute, ends.Sub(starts))
 		assert.True(s.T(), ends.After(time.Now()))
 		assert.Equal(s.T(), second.ID, *out.Plan.CurrentBlockID)
+	})
+
+	s.Run("blocks carry created_at: the plan's own at its creation, added ones later", func() {
+		_, _, err := planning.AddPlanBlocks(ctx, nil, planning.AddPlanBlocksInput{Blocks: s.typed(ctx, planBlock(greek, "Добавленный", "optional"))})
+		require.NoError(s.T(), err)
+
+		_, out, err := planning.GetPlan(ctx, nil, planning.GetPlanInput{PlanID: &plan.ID})
+		require.NoError(s.T(), err)
+		require.Len(s.T(), out.Plan.Blocks, 3)
+		assert.Equal(s.T(), out.Plan.CreatedAt, out.Plan.Blocks[0].CreatedAt)
+		added, err := time.Parse(time.RFC3339, out.Plan.Blocks[2].CreatedAt)
+		require.NoError(s.T(), err)
+		assert.WithinDuration(s.T(), time.Now(), added, time.Minute)
 	})
 
 	s.Run("blocks without a type are of the default type: 60 min slots", func() {
@@ -551,6 +575,22 @@ func (s *IntegrationTestSuite) TestAddPlanBlocks() {
 		assert.NotEmpty(s.T(), added.StartsAt)
 	})
 
+	s.Run("a paused activity is added, a finished one fails", func() {
+		paused := s.seedActivity(ctx, "Пауза", domain.ProgressTypeHabitProgress, domain.ActivityStatusPaused, time.Now().AddDate(0, 0, -1))
+		finished := s.seedActivity(ctx, "Завершена", domain.ProgressTypeHabitProgress, domain.ActivityStatusFinished, time.Now().AddDate(0, 0, -1))
+
+		_, out, err := planning.AddPlanBlocks(ctx, nil, planning.AddPlanBlocksInput{Blocks: s.typed(ctx, planBlock(paused, "Письмо в банк", "important"))})
+		require.NoError(s.T(), err)
+		added := out.Plan.Blocks[len(out.Plan.Blocks)-1]
+		assert.Equal(s.T(), paused, added.ActivityID)
+
+		count := len(s.planBlocks(ctx, plan.ID))
+		_, _, err = planning.AddPlanBlocks(ctx, nil, planning.AddPlanBlocksInput{Blocks: s.typed(ctx, planBlock(finished, "B", "vital"))})
+		require.Error(s.T(), err)
+		assert.Contains(s.T(), err.Error(), "only an active or paused activity")
+		assert.Len(s.T(), s.planBlocks(ctx, plan.ID), count)
+	})
+
 	s.Run("an ended plan fails", func() {
 		endedCtx := s.otherUserContext(ctx)
 		now := time.Now().UTC()
@@ -702,6 +742,7 @@ func (s *IntegrationTestSuite) TestMarkPlanBlockDone() {
 	repeatable := s.planStep(ctx, greek, "Клуб", "repeatable")
 	oneTime := s.planStep(ctx, talk, "Купить проектор", "one_time")
 	idea := s.spikeIdea(ctx, "Учить турецкий?")
+	paused := s.seedActivity(ctx, "Свой дом", domain.ProgressTypeProjectProgress, domain.ActivityStatusPaused, time.Now().AddDate(0, 0, -1))
 
 	withRepeatable := planBlock(greek, "Клуб", "vital")
 	withRepeatable.StepID = &repeatable
@@ -718,6 +759,8 @@ func (s *IntegrationTestSuite) TestMarkPlanBlockDone() {
 		spike,
 		planBlock(talk, "Репетиция", "optional"),
 		planBlock(greek, "Последний", "optional"),
+		withOneTime,
+		planBlock(paused, "Письмо в банк", "optional"),
 	)
 	blocks := plan.Blocks
 
@@ -748,16 +791,40 @@ func (s *IntegrationTestSuite) TestMarkPlanBlockDone() {
 		assert.Equal(s.T(), "Слайды\n\nСделал половину", point.Note)
 	})
 
-	s.Run("a repeatable step is executed, a one_time step stays open", func() {
+	s.Run("a repeatable step is executed and stays active", func() {
 		out := s.markDone(ctx, blocks[2].ID)
 		require.NotNil(s.T(), out.Progress.ExecutedStepID)
 		assert.Equal(s.T(), repeatable, *out.Progress.ExecutedStepID)
 
-		out = s.markDone(ctx, blocks[3].ID)
+		step, err := s.Repo().GetStep(ctx, repeatable, gateways.UserIDFromContext(ctx))
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), domain.StepStatusActive, step.Status)
+	})
+
+	s.Run("a one_time step is closed by its last pending block", func() {
+		out := s.markDone(ctx, blocks[3].ID)
 		assert.Nil(s.T(), out.Progress.ExecutedStepID)
 		step, err := s.Repo().GetStep(ctx, oneTime, gateways.UserIDFromContext(ctx))
 		require.NoError(s.T(), err)
 		assert.Equal(s.T(), domain.StepStatusActive, step.Status)
+
+		out = s.markDone(ctx, blocks[7].ID)
+		step, err = s.Repo().GetStep(ctx, oneTime, gateways.UserIDFromContext(ctx))
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), domain.StepStatusFinished, step.Status)
+		assert.NotNil(s.T(), step.ClosedAt)
+		require.NotNil(s.T(), step.CompletedByProgressPointID)
+		assert.Equal(s.T(), out.Progress.ID, *step.CompletedByProgressPointID)
+	})
+
+	s.Run("a block on a paused activity: a point, the activity stays paused", func() {
+		out := s.markDone(ctx, blocks[8].ID)
+		assert.Equal(s.T(), paused, out.Progress.ActivityID)
+		assert.Len(s.T(), s.activityPoints(ctx, paused), 1)
+
+		activity, err := s.Repo().GetActivity(ctx, paused, gateways.UserIDFromContext(ctx))
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), domain.ActivityStatusPaused, activity.Status)
 	})
 
 	s.Run("a spike appends the same text to the idea", func() {

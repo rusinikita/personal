@@ -28,7 +28,9 @@ Why a separate subdomain: before it the plan existed only as calendar events (`a
   - when no such type exists (no window open, or the open ones have no pending blocks), the type with pending blocks whose window **opens next** (the earliest next window start, on a day it isn't at its limit; several when they open at the same time); e.g. at 12:00 between «quick» 08:00–09:00 and «personal» 18:00–21:00, «personal» is active;
   - the default type is active while its window is open and it isn't at its limit, but it doesn't count as an open window here: open default blocks don't keep the next window from being active.
 - Any pending block can be marked done (from MCP or from its calendar event), not only the current one; on the tablet «Выполнено» is only on the current block.
-- A done block with a repeatable step records it as executed (`executed_step_id`). A one_time step is not closed by a block; it is closed explicitly, as today.
+- A done block with a repeatable step records it as executed (`executed_step_id`). A done block with a one_time step closes it (`finished`, `completed_by_progress_point_id` = the block's point) when no other pending block of the plan has that step; otherwise the step stays open until its last block is done.
+- A block's activity is `active` or `paused`: work that flies in during the week (e.g. a letter to the bank for a paused housing activity) is planned without waking the activity up. A finished or dropped activity can't get a block.
+- Blocks carry their `created_at`, so at the retro the agent can tell which ones were added to the plan after the planning session; what counts as unplanned is the rule of the weekly ritual in the rituals doc, not the server's.
 - **Not done is not debt**: blocks still pending when the plan ends stay so as history; nothing is carried into the next plan.
 
 **Block types.** The user sets up block types, shared by all plans: a name, a block duration, one weekly window (a set of weekdays and one time of day, e.g. Tue, Fri–Sun 18:00–21:00) and an optional limit of blocks per day. The window says when blocks of the type may go, the limit how many; without a limit the window is filled whole. E.g. «quick» 15 min, Mon–Fri 08:00–09:00, at most 3 a day; «work» 60 min, Mon–Fri 14:00–18:00; «personal» 45 min, every day 18:00–21:00, at most 1 a day. Two different times of day are two types. Window times are `Asia/Nicosia` wall-clock times; a window doesn't cross midnight.
@@ -223,14 +225,14 @@ ALTER TABLE plan_blocks ADD COLUMN IF NOT EXISTS type_id BIGINT REFERENCES plan_
 
 Rules checked in the action layer (no DB constraint):
 - At most one open plan per user: creating a plan sets the open plan's `ends_at` to now, in the same transaction; editing `ends_at` keeps it in the future.
-- A block's activity is the user's and `active`; `step_id`, when set, is an active step of that activity; `idea_id`, when set, is the user's idea in status `spike`; `type_id`, when set, is the user's block type; omitted → the default type.
+- A block's activity is the user's and `active` or `paused`; `step_id`, when set, is an active step of that activity; `idea_id`, when set, is the user's idea in status `spike`; `type_id`, when set, is the user's block type; omitted → the default type.
 - A block type: non-empty name unique per user; duration 5–480 minutes; at least one weekday; window start before window end, and at least one block long; limit empty or ≥ 1.
 - A block type can't be deleted while pending blocks of the open plan have it (the error says how many); the FK `SET NULL` is the backstop for ended plans.
 - The plan the screens show: the open one, else the newest by `ends_at` (shown as expired).
 - Only pending blocks of the open plan can be marked done, raised, edited, reordered or removed; done blocks and ended plans are frozen.
 - Raise swaps `position` with the first pending block of the same type (`SwapPlanBlocks`); it fails on a block that isn't of an active type (the default type is active unless it has reached its limit today) and on the first pending block of its type.
 - Opening the «Выполнено» link of an already done block writes nothing, so opening it twice doesn't add a second point.
-- Marking a block done is three existing writes in a row, no new repository method: the point through the same validation and write path as `create_progress_point` (value, note = title [+ comment], `executed_step_id` for a repeatable step); for a spike, the append to the idea's body through the same path as `update_idea`; then `UpdatePlanBlock` sets `progress_point_id`.
+- Marking a block done is existing writes in a row, no new repository method: the point through the same validation and write path as `create_progress_point` (value, note = title [+ comment], `executed_step_id` for a repeatable step); for a spike, the append to the idea's body through the same path as `update_idea`; then `UpdatePlanBlock` sets `progress_point_id`; for a one_time step with no other pending block of the plan, `UpdateStep` closes it with `completed_by_progress_point_id` = the point, the same write as closing a step from the point form on the browse page.
 
 ## Go Code Structure
 
@@ -358,7 +360,7 @@ DeletePlanBlockType(ctx context.Context, typeID int64, userID int64) error // bl
 
 ## MCP Tools
 
-Blocks in every output carry `activity_name`, `step_name` and `type_name` next to their ids, `done_at` when done, and `starts_at` / `ends_at` when they have a slot; a pending block of an open plan always has one, possibly after the plan's `ends_at`.
+Blocks in every output carry `activity_name`, `step_name` and `type_name` next to their ids, `done_at` when done, `created_at` (when the block was added to the plan), and `starts_at` / `ends_at` when they have a slot; a pending block of an open plan always has one, possibly after the plan's `ends_at`.
 
 ### create_plan
 Creates a plan at the ritual: `focus`, `ends_at` (in the future) and a non-empty list of `blocks` (`activity_id`, `title`, `priority`, optional `type_id` (omitted → default), `step_id`, `idea_id`), queued in the given order. Every block is validated before anything is written. An open plan is ended now in the same transaction. Returns the plan with its blocks laid out.
@@ -482,28 +484,32 @@ Create, save and delete a type through the same validation and writes as `create
 
 - `TestCreatePlan`:
   - creates the plan with blocks in the given order and returns them with activity and step names
+  - a block on a paused activity succeeds
   - an open plan gets `ends_at` = now and the new one is the only open plan
   - a spike block on activity 70 with an idea in `spike` succeeds
   - blocks carry `type_id` and `type_name`, and `starts_at` / `ends_at` from the layout
-  - fails and writes nothing on: empty focus, `ends_at` in the past, no blocks, empty title, unknown priority, another user's type, another user's or a paused activity, a step of another activity or not active, an idea not in `spike` or of another user; one bad block fails the whole plan and the open plan stays open
+  - fails and writes nothing on: empty focus, `ends_at` in the past, no blocks, empty title, unknown priority, another user's type, another user's, a finished or a dropped activity, a step of another activity or not active, an idea not in `spike` or of another user; one bad block fails the whole plan and the open plan stays open
 - `TestGetPlan`:
   - no `plan_id` → the open plan with `expired` = false, blocks laid out, and `current_block_id` = the pending block with the earliest slot
   - a block without `type_id` → the default type: `type_id` empty, `type_name` «default», a slot of 60 min
   - no open plan → the newest one with `expired` = true and no current block
   - by `plan_id` → that plan; done blocks have `done_at`
+  - blocks carry `created_at`: the plan's own equal the plan's `created_at`, one added by `add_plan_blocks` later is now
   - no plans at all, or another user's plan → error
 - `TestListPlans`: newest `ends_at` first, without blocks, with done / total counts per priority; `ends_from` / `ends_to` window; another user's plans not returned
 - `TestEditPlan`:
   - changes only the given fields (`focus`, `ends_at`)
   - `block_order` reorders pending blocks, and done blocks keep their places
   - fails and changes nothing on: a call with no fields, `ends_at` in the past, `block_order` missing a pending block or with a done block or a foreign id, an ended plan
-- `TestAddPlanBlocks`: appended at the end of the queue in the given order; no `type_id` → default; another user's type fails and adds nothing; an invalid block fails and adds nothing; an ended plan fails
+- `TestAddPlanBlocks`: appended at the end of the queue in the given order; no `type_id` → default; a block on a paused activity succeeds, a finished one fails; another user's type fails and adds nothing; an invalid block fails and adds nothing; an ended plan fails
 - `TestEditPlanBlock`: changes only the given fields, clears `step_id` / `idea_id`, sets `type_id` on an untyped block and changes it on a typed one, `updated_at` changes; another user's type, a done block, an ended plan, a step of another activity, or an idea not in `spike` fails and changes nothing
 - `TestDeletePlanBlock`: removes a pending block; a done block, an ended plan, or another user's block fails
 - `TestMarkPlanBlockDone`:
   - without fields: a point with value +1 and note = title, the block gets `progress_point_id`
   - with `comment` and `value` 2: note = title + comment, value 2
-  - a repeatable step → the point has `executed_step_id`, and a one_time step stays open
+  - a repeatable step → the point has `executed_step_id`, the step stays active
+  - a one_time step → the step is `finished` with `completed_by_progress_point_id` = the point; with a second pending block on the same step it stays active until that one is done too
+  - a block on a paused activity → a point on it, the activity stays paused
   - a spike → the same text is appended to the idea's body
   - any pending block can be marked, not only the current one
   - a done block, an ended plan, or a value outside the activity's `progress_type` fails and writes nothing
@@ -560,5 +566,6 @@ Create, save and delete a type through the same validation and writes as `create
 
 ## Changelog
 
+- **13-12-26** — fixes to plan blocks: a done block closes its one_time step when it is the plan's last pending block on it; blocks on paused activities are allowed; blocks carry `created_at` in the MCP output so the agent can find unplanned ones at the retro by the ritual's rule (Overview, Database Schema rules, MCP Tools, E2E Tests)
 - **07-12-26** — `GET /web/plan/eink` opens with a screen key instead of falling back to user 1 (HTTP Handlers, E2E Tests). Plan blocks in the calendar: block types (`plan_block_types`: name and a JSONB `schedule` of duration, one weekly window of chosen weekdays and one time of day, optional daily limit) with MCP tools and the `GET /web/plan/types` page; `type_id` on blocks (required for new ones, nullable); slots computed on every read from now by type (`LayOut`, `CurrentBlock`), never stored; the current block is the earliest slot; skip replaced by raise to the top of the type (`POST /web/plan/blocks/{id}/raise`); done banner `?done=`; calendar «Выполнено» link `GET /web/plan/blocks/{id}/done` and «Выполнено с заметкой» page `GET /web/plan/blocks/{id}` behind the web session; `.ics` feed `GET /web/plan/feed.ics` with the screen key; raise only within active types (window open now with pending blocks, else the next window), a small «↑» instead of «Наверх» and the active types highlighted on the plan page (`ActiveTypes`); a block without a type is of the built-in default type (60 min, any time, 2 a day), `type_id` optional again; the layout goes past `ends_at` (every pending block has a slot, «Конец плана» row instead of «Без времени», past-end blocks left out of the feed); the e-ink current block shows its type (Overview, Architecture Diagrams, Database Schema, Go Code Structure, MCP Tools, HTTP Handlers, Configuration, E2E Tests)
 - **29-11-26** — initial version: architecture of the planning subdomain (Overview, Architecture Diagrams, Database Schema, Go Code Structure); a plan is a focus and a queue of untimed blocks with at most one open plan per user (no statuses, a new plan ends the open one); screens show the open plan, else the newest as expired; every block works on an activity, optionally on a step or as a spike on an idea (a spike on a new idea is a block of 70); priority vital, important or optional; marked done (value +1 and note = title, or a custom value with a comment; no planned value) or skipped by swapping with the next pending block; activity 70 stays and every plan has its planning block; a block is done when its `progress_point_id` is set, no status column; blocks have `updated_at`; no indexes; MCP tools: create_plan, get_plan, list_plans, edit_plan, add_plan_blocks, edit_plan_block, delete_plan_block, mark_plan_block_done, delete_plan (MCP Tools, Overview); marking done = creating the point + `UpdatePlanBlock`, no dedicated repository method; web pages `GET /web/plan/eink`, `GET /web/plan` and its done / skip forms, diary and idea forms posting to the existing routes with `return_to`, `AchievementFilter.ActivityIDs`, profile setting `diary_activity_id` (HTTP Handlers, Configuration, Overview); E2E tests in `tests/planning_test.go` and `tests/planning_web_test.go` (E2E Tests); the follow-ups section removed once «Ритуалы и процесс», «Механика системы» and the MCP instructions were updated

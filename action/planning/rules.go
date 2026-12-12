@@ -84,8 +84,8 @@ func validateBlock(ctx context.Context, db gateways.DB, userID int64, input Bloc
 	if activity == nil {
 		return domain.PlanBlock{}, fmt.Errorf("activity %d not found", input.ActivityID)
 	}
-	if activity.Status != domain.ActivityStatusActive {
-		return domain.PlanBlock{}, fmt.Errorf("activity %d «%s» is not active", activity.ID, activity.Name)
+	if activity.Status != domain.ActivityStatusActive && activity.Status != domain.ActivityStatusPaused {
+		return domain.PlanBlock{}, fmt.Errorf("activity %d «%s» is %s, only an active or paused activity can be planned", activity.ID, activity.Name, activity.Status)
 	}
 
 	block := domain.PlanBlock{UserID: userID, ActivityID: activity.ID, Title: title, Priority: priority}
@@ -287,6 +287,17 @@ func findBlock(ctx context.Context, db gateways.DB, userID, blockID int64) (*dom
 	return nil, nil, errBlockNotFound
 }
 
+// otherPendingOnStep reports whether another pending block of the plan has
+// block's step.
+func otherPendingOnStep(plan *domain.Plan, block *domain.PlanBlock) bool {
+	for _, b := range plan.Blocks {
+		if b.ID != block.ID && !b.Done() && b.StepID != nil && *b.StepID == *block.StepID {
+			return true
+		}
+	}
+	return false
+}
+
 // markBlockDone is the one path behind mark_plan_block_done and the tablet's
 // done buttons: a progress point with the title (and the comment) as its
 // note, the same text appended to a spike's idea, then the block linked to
@@ -302,16 +313,23 @@ func markBlockDone(ctx context.Context, db gateways.DB, userID, blockID int64, v
 		note += commentSeparator + c
 	}
 
-	// A repeatable step is recorded as executed; a one_time step stays open
-	// and is closed explicitly. A step closed since planning is skipped.
+	// A repeatable step is recorded as executed; a one_time step is closed
+	// by the plan's last pending block on it. A step closed since planning is
+	// skipped.
 	var executedStepID *int64
+	var closeStep *domain.Step
 	if block.StepID != nil {
 		step, err := db.GetStep(ctx, *block.StepID, userID)
 		if err != nil {
 			return nil, nil, fmt.Errorf("database error: %w", err)
 		}
-		if step != nil && step.Type == domain.StepTypeRepeatable && step.Status == domain.StepStatusActive {
-			executedStepID = block.StepID
+		if step != nil && step.Status == domain.StepStatusActive {
+			switch {
+			case step.Type == domain.StepTypeRepeatable:
+				executedStepID = block.StepID
+			case step.Type == domain.StepTypeOneTime && !otherPendingOnStep(plan, block):
+				closeStep = step
+			}
 		}
 	}
 
@@ -342,6 +360,16 @@ func markBlockDone(ctx context.Context, db gateways.DB, userID, blockID int64, v
 	block.ProgressPointID = &point.ID
 	if err := db.UpdatePlanBlock(ctx, block); err != nil {
 		return nil, nil, fmt.Errorf("failed to update plan block: %w", err)
+	}
+
+	if closeStep != nil {
+		closedAt := now()
+		closeStep.Status = domain.StepStatusFinished
+		closeStep.ClosedAt = &closedAt
+		closeStep.CompletedByProgressPointID = &point.ID
+		if err := db.UpdateStep(ctx, closeStep); err != nil {
+			return nil, nil, fmt.Errorf("failed to close step: %w", err)
+		}
 	}
 
 	if _, err := withBlocks(ctx, db, userID, plan); err != nil {

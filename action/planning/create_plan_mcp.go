@@ -25,7 +25,7 @@ Inputs:
 - focus: required, the answer to «Что должно случиться, чтобы период считался успешным?» in the user's words
 - ends_at: required, ISO8601, in the future
 - blocks: required, non-empty, queued in the given order. Each block:
-  - activity_id: an active activity; 70 «Еженедельное планирование» for the planning block and for a spike on a new idea
+  - activity_id: an active or paused activity; 70 «Еженедельное планирование» for the planning block and for a spike on a new idea
   - title: what the block is, in the user's words; becomes the note of the point when the block is done
   - priority: vital (the week stands on it), important (should happen) or optional (can be sacrificed); also decides who gets a slot where windows of two types overlap
   - type_id: (optional) a block type from list_plan_block_types (create one with create_plan_block_type); omitted = the built-in «default» type: 60 min, any time of any day, at most 2 a day; within a type, blocks go in queue order
