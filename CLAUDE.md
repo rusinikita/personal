@@ -74,6 +74,8 @@ Apply to every subdomain. Feature documents do NOT repeat them — a document on
 
 `docs/backlog.md` holds ideas for future work that haven't started yet.
 
+The backlog is also the active steps of activity 70 «Еженедельное планирование» in the personal MCP (`get_step_list(activity_id=70)`): fixes and changes to this app are often recorded there instead of in the file. When the user refers to a backlog item or «the next step» not found in `docs/backlog.md`, look there. Such a step goes through Stage 1 like a file item; it is closed in the MCP by the user's workflow, not removed from the file.
+
 - Each item is headed by the date it was added (`DD-MM-YY`) followed by a short title, not a sequence number — this way removing a finished item never forces renumbering the rest
 - Each item includes a short description, a **Why:** rationale, and, when useful, a **Use cases:** list and a **Depends on:** line referencing other items by date + title
 - Per the AI-Driven Development Convention, a backlog item MUST be turned into a feature document (`docs/functions/{subdomain}-spec.md`) and go through Stage 1 approval before implementation starts
