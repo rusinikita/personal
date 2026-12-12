@@ -21,9 +21,13 @@ type BlockResult struct {
 	Priority        string `json:"priority" jsonschema:"vital, important or optional"`
 	ProgressPointID *int64 `json:"progress_point_id,omitempty" jsonschema:"Progress point the block was done as; absent while pending"`
 	DoneAt          string `json:"done_at,omitempty" jsonschema:"When the block was done (ISO8601)"`
-	StartsAt        string `json:"starts_at,omitempty" jsonschema:"Start of the block's slot (ISO8601), computed from its type at the time of the call; absent when it has no time"`
+	StartsAt        string `json:"starts_at,omitempty" jsonschema:"Start of the block's slot (ISO8601), computed from its type and bounds at the time of the call; in the past for a missed block; absent when it has no time"`
 	EndsAt          string `json:"ends_at,omitempty" jsonschema:"End of the block's slot (ISO8601)"`
 	CreatedAt       string `json:"created_at" jsonschema:"When the block was added to the plan (ISO8601)"`
+	Unplanned       bool   `json:"unplanned,omitempty" jsonschema:"true when the block was added more than 6 hours after the plan was created"`
+	NotBefore       string `json:"not_before,omitempty" jsonschema:"Bound (ISO8601): the slot starts no earlier"`
+	NotAfter        string `json:"not_after,omitempty" jsonschema:"Bound (ISO8601): the slot ends no later"`
+	Missed          bool   `json:"missed,omitempty" jsonschema:"true when the block's bounds have passed while it was pending: it stays at its last slot inside them, in the past, and isn't the current block"`
 }
 
 // PlanResult is a plan with its blocks.
@@ -50,6 +54,14 @@ func blockToResult(b domain.PlanBlock) BlockResult {
 		Priority:        string(b.Priority),
 		ProgressPointID: b.ProgressPointID,
 		CreatedAt:       b.CreatedAt.Format(time.RFC3339),
+		Unplanned:       b.Unplanned,
+		Missed:          b.Missed,
+	}
+	if b.NotBefore != nil {
+		r.NotBefore = b.NotBefore.Format(time.RFC3339)
+	}
+	if b.NotAfter != nil {
+		r.NotAfter = b.NotAfter.Format(time.RFC3339)
 	}
 	if b.StepName != nil {
 		r.StepName = *b.StepName

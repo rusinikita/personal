@@ -38,17 +38,52 @@ func dayLabel(t time.Time, loc *time.Location) string {
 	return weekdaysRu[t.Weekday()] + " " + t.Format("02.01")
 }
 
-// slotLabel is «пн 07.12, 18:00–18:45» for a block with a slot, empty otherwise.
+// slotLabel is «пн 07.12, 18:00–18:45» for a block with a slot, empty
+// otherwise. A missed block adds «, прошёл»; a pending bounded block adds its
+// bounds in brackets, short (see boundLabel), unless they equal the slot:
+// «(15:00–16:00)», «(с 19.12)», «(до чт 17.12, 12:00)».
 func slotLabel(b domain.PlanBlock, loc *time.Location) string {
 	if b.StartsAt == nil || b.EndsAt == nil {
 		return ""
 	}
-	return dayLabel(*b.StartsAt, loc) + ", " + b.StartsAt.In(loc).Format("15:04") + "–" + b.EndsAt.In(loc).Format("15:04")
+	label := dayLabel(*b.StartsAt, loc) + ", " + b.StartsAt.In(loc).Format("15:04") + "–" + b.EndsAt.In(loc).Format("15:04")
+	switch {
+	case b.Done():
+	case b.Missed:
+		label += ", прошёл"
+	case b.NotBefore != nil && b.NotAfter != nil:
+		if !b.NotBefore.Equal(*b.StartsAt) || !b.NotAfter.Equal(*b.EndsAt) {
+			label += " (" + boundLabel(*b.NotBefore, *b.StartsAt, loc) + "–" + boundLabel(*b.NotAfter, *b.StartsAt, loc) + ")"
+		}
+	case b.NotBefore != nil:
+		label += " (с " + boundLabel(*b.NotBefore, *b.StartsAt, loc) + ")"
+	case b.NotAfter != nil:
+		label += " (до " + boundLabel(*b.NotAfter, *b.StartsAt, loc) + ")"
+	}
+	return label
+}
+
+// boundLabel is a bound in short: «19.12» at 00:00, «15:00» on the slot's
+// day, «чт 17.12, 12:00» otherwise.
+func boundLabel(bound, slotStart time.Time, loc *time.Location) string {
+	local := bound.In(loc)
+	switch {
+	case local.Hour() == 0 && local.Minute() == 0:
+		return local.Format("02.01")
+	case dayKey(bound, loc) == dayKey(slotStart, loc):
+		return local.Format("15:04")
+	}
+	return timeLabel(bound, loc)
+}
+
+// timeLabel is t as «сб 19.12, 00:00».
+func timeLabel(t time.Time, loc *time.Location) string {
+	return dayLabel(t, loc) + ", " + t.In(loc).Format("15:04")
 }
 
 // planEndLabel is the plan's end as «сб 12.12, 19:00».
 func planEndLabel(plan *domain.Plan, loc *time.Location) string {
-	return dayLabel(plan.EndsAt, loc) + ", " + plan.EndsAt.In(loc).Format("15:04")
+	return timeLabel(plan.EndsAt, loc)
 }
 
 // buildDoneBanner is the banner of ?done={id}: nil for an unknown, pending or
@@ -528,7 +563,7 @@ func fillPlanData(c *gin.Context, db gateways.DB, plan *domain.Plan, at time.Tim
 			Priority: string(b.Priority),
 			Slot:     slotLabel(b, loc),
 			Active:   isActiveType,
-			CanRaise: isActiveType && first != nil && first.ID != b.ID,
+			CanRaise: isActiveType && !b.Bounded() && first != nil && first.ID != b.ID,
 		}
 		if b.TypeName != nil {
 			row.Type = *b.TypeName

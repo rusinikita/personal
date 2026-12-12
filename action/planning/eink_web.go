@@ -212,7 +212,7 @@ func EinkWebHandler(c *gin.Context) {
 				data.NextTitle = "Дальше"
 				var next []domain.PlanBlock
 				for _, b := range plan.Blocks {
-					if !b.Done() && b.ID != current.ID && b.StartsAt != nil {
+					if !b.Done() && !b.Missed && b.ID != current.ID && b.StartsAt != nil {
 						next = append(next, b)
 					}
 				}

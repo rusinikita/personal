@@ -40,18 +40,28 @@ type PlanBlock struct {
 	IdeaID          *int64            `json:"idea_id,omitempty" db:"idea_id" jsonschema:"Set for a spike: the idea in status spike this block thinks about"`
 	Title           string            `json:"title" db:"title" jsonschema:"What the block is, in the user's words; becomes the note of the point"`
 	Priority        PlanBlockPriority `json:"priority" db:"priority" jsonschema:"vital: the week stands on it; important: should happen; optional: can be sacrificed"`
+	NotBefore       *time.Time        `json:"not_before,omitempty" db:"not_before" jsonschema:"Optional bound: the slot starts no earlier, inside the type's window"`
+	NotAfter        *time.Time        `json:"not_after,omitempty" db:"not_after" jsonschema:"Optional bound: the slot ends no later, inside the type's window"`
 	ProgressPointID *int64            `json:"progress_point_id,omitempty" db:"progress_point_id"` // nil = pending
 	CreatedAt       time.Time         `json:"created_at" db:"created_at"`
-	UpdatedAt       time.Time         `json:"updated_at" db:"updated_at"`
+	// Computed on read from the plan's CreatedAt, never stored
+	Unplanned bool      `json:"unplanned,omitempty" db:"-"` // created more than 6h after the plan
+	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`
 	// Read-only, filled by ListPlanBlocks
 	ActivityName string     `json:"activity_name" db:"activity_name"`
 	StepName     *string    `json:"step_name,omitempty" db:"step_name"`
 	TypeName     *string    `json:"type_name,omitempty" db:"type_name"`
 	DoneAt       *time.Time `json:"done_at,omitempty" db:"done_at"` // created_at of the point
-	// Computed by planning.LayOut, never stored; nil = no time (untyped,
-	// didn't fit before the plan's end, pending in an expired plan)
+	// Computed by planning.LayOut, never stored; nil = no time (pending in an
+	// expired plan)
 	StartsAt *time.Time `json:"starts_at,omitempty" db:"-"`
 	EndsAt   *time.Time `json:"ends_at,omitempty" db:"-"`
+	Missed   bool       `json:"missed,omitempty" db:"-"` // pending, at its last slot inside the bounds, in the past
+}
+
+// Bounded reports whether the block has its own time bounds.
+func (b PlanBlock) Bounded() bool {
+	return b.NotBefore != nil || b.NotAfter != nil
 }
 
 // Done reports whether the block has its progress point.

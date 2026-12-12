@@ -49,3 +49,7 @@ CREATE TABLE IF NOT EXISTS plan_block_types (
 );
 
 ALTER TABLE plan_blocks ADD COLUMN IF NOT EXISTS type_id BIGINT REFERENCES plan_block_types(id) ON DELETE SET NULL;
+
+-- Optional time bounds of a block inside its type's window.
+ALTER TABLE plan_blocks ADD COLUMN IF NOT EXISTS not_before TIMESTAMP;
+ALTER TABLE plan_blocks ADD COLUMN IF NOT EXISTS not_after TIMESTAMP;

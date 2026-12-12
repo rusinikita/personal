@@ -31,7 +31,8 @@ Inputs:
   - type_id: (optional) a block type from list_plan_block_types (create one with create_plan_block_type); omitted = the built-in «default» type: 60 min, any time of any day, at most 2 a day; within a type, blocks go in queue order
   - step_id: (optional) an active step of that activity
   - idea_id: (optional) spike: an idea in status spike; for an idea about an existing activity use that activity, for a new idea (go / no-go) use 70
-Repeating work is repeated blocks, not a counter. Every plan has a vital block of 70 for the ritual that plans the next period.
+  - not_before / not_after: (optional) ISO8601 time bounds that narrow the type's window: the slot starts no earlier than not_before and ends no later than not_after (in the future). A meeting at a fixed hour is a block bounded to exactly that hour; at least one slot of the type must fit inside the bounds. Bounded blocks are laid out first, whatever their priority, and can't be raised
+Repeating work is repeated blocks, not a counter. Every plan has a vital block of 70 for the ritual that plans the next period, with not_before set to the start of the last day(s) the ritual can happen on, so it isn't laid out in the first ritual window right after the plan is made.
 
 Every block is validated before anything is written: one bad block fails the whole plan and the open plan stays open.`,
 }

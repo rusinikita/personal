@@ -51,7 +51,13 @@ type BlockInput struct {
 	StepID     *int64 `json:"step_id,omitempty" jsonschema:"Optional active step of the activity the block is narrowed to"`
 	IdeaID     *int64 `json:"idea_id,omitempty" jsonschema:"Spike: an idea in status spike this block thinks about"`
 	TypeID     *int64 `json:"type_id,omitempty" jsonschema:"Block type (list_plan_block_types); sets when the block is laid out. Omitted = the built-in default type: 60 min, any time, at most 2 a day"`
+	NotBefore  string `json:"not_before,omitempty" jsonschema:"Optional bound (ISO8601): the block's slot starts no earlier, inside its type's window"`
+	NotAfter   string `json:"not_after,omitempty" jsonschema:"Optional bound (ISO8601), in the future: the block's slot ends no later, inside its type's window"`
 }
+
+// unplannedAfter is how long after the plan's creation an added block counts
+// as unplanned.
+const unplannedAfter = 6 * time.Hour
 
 func now() time.Time {
 	return time.Now().UTC()
@@ -107,7 +113,61 @@ func validateBlock(ctx context.Context, db gateways.DB, userID int64, input Bloc
 		}
 		block.TypeID = input.TypeID
 	}
+	if block.NotBefore, err = parseBound("not_before", input.NotBefore); err != nil {
+		return domain.PlanBlock{}, err
+	}
+	if block.NotAfter, err = parseBound("not_after", input.NotAfter); err != nil {
+		return domain.PlanBlock{}, err
+	}
+	if err := checkBounds(ctx, db, userID, block, now()); err != nil {
+		return domain.PlanBlock{}, err
+	}
 	return block, nil
+}
+
+// parseBound parses an optional ISO8601 bound; empty = none.
+func parseBound(name, raw string) (*time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s format, expected RFC3339: %w", name, err)
+	}
+	t = t.UTC()
+	return &t, nil
+}
+
+// checkBounds requires not_after in the future and after not_before, and at
+// least one slot of the block's type inside the bounds; no bounds pass.
+func checkBounds(ctx context.Context, db gateways.DB, userID int64, block domain.PlanBlock, at time.Time) error {
+	if !block.Bounded() {
+		return nil
+	}
+	if block.NotAfter != nil && !block.NotAfter.After(at) {
+		return fmt.Errorf("not_after must be in the future")
+	}
+	if block.NotBefore != nil && block.NotAfter != nil && !block.NotAfter.After(*block.NotBefore) {
+		return fmt.Errorf("not_after must be after not_before")
+	}
+	blockType := DefaultType()
+	if block.TypeID != nil {
+		t, err := getBlockType(ctx, db, userID, *block.TypeID)
+		if err != nil {
+			return err
+		}
+		blockType = *t
+	}
+	loc, err := location()
+	if err != nil {
+		return fmt.Errorf("failed to load timezone: %w", err)
+	}
+	if !FitsBounds(blockType, block.NotBefore, block.NotAfter, at, loc) {
+		sch := blockType.Schedule
+		return fmt.Errorf("no %d-minute slot of type «%s» (%s–%s) fits inside the block's bounds: widen them or pick another type", sch.DurationMinutes, blockType.Name, sch.WindowStart, sch.WindowEnd)
+	}
+	return nil
 }
 
 // checkStep requires an active step of the block's activity.
@@ -167,6 +227,9 @@ func withBlocks(ctx context.Context, db gateways.DB, userID int64, plan *domain.
 		return nil, fmt.Errorf("failed to load plan blocks: %w", err)
 	}
 	plan.Blocks = blocks
+	for i := range plan.Blocks {
+		plan.Blocks[i].Unplanned = plan.Blocks[i].CreatedAt.After(plan.CreatedAt.Add(unplannedAfter))
+	}
 	types, err := db.ListPlanBlockTypes(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load block types: %w", err)
@@ -402,23 +465,27 @@ func isActive(active []domain.PlanBlockType, typeID int64) bool {
 	return false
 }
 
-// firstPendingOfType is the first pending block of the type in queue order.
+// firstPendingOfType is the first pending block without bounds of the type
+// in queue order.
 func firstPendingOfType(plan *domain.Plan, typeID int64) *domain.PlanBlock {
 	for i := range plan.Blocks {
 		b := &plan.Blocks[i]
-		if !b.Done() && typeKey(*b) == typeID {
+		if !b.Done() && !b.Bounded() && typeKey(*b) == typeID {
 			return b
 		}
 	}
 	return nil
 }
 
-// raiseBlock swaps a pending block of the open plan with the first pending
-// block of its type, so the two also swap their slots.
+// raiseBlock swaps a pending block without bounds of the open plan with the
+// first such block of its type, so the two also swap their slots.
 func raiseBlock(ctx context.Context, db gateways.DB, userID, blockID int64) error {
 	plan, block, err := pendingBlock(ctx, db, userID, blockID, now())
 	if err != nil {
 		return err
+	}
+	if block.Bounded() {
+		return fmt.Errorf("block %d «%s» has time bounds and can't be raised: change its bounds instead", block.ID, block.Title)
 	}
 	active, _, err := activeTypes(ctx, db, userID, plan, now())
 	if err != nil {

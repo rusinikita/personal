@@ -99,6 +99,26 @@ func (s *IntegrationTestSuite) typed(ctx context.Context, blocks ...planning.Blo
 	return out
 }
 
+// nicosiaAt is a Nicosia wall-clock time days from today.
+func nicosiaAt(days, hour, minute int) time.Time {
+	loc, err := time.LoadLocation("Asia/Nicosia")
+	if err != nil {
+		panic(err)
+	}
+	t := time.Now().In(loc)
+	return time.Date(t.Year(), t.Month(), t.Day()+days, hour, minute, 0, 0, loc)
+}
+
+func withBounds(b planning.BlockInput, notBefore, notAfter time.Time) planning.BlockInput {
+	if !notBefore.IsZero() {
+		b.NotBefore = notBefore.Format(time.RFC3339)
+	}
+	if !notAfter.IsZero() {
+		b.NotAfter = notAfter.Format(time.RFC3339)
+	}
+	return b
+}
+
 func withType(b planning.BlockInput, typeID int64) planning.BlockInput {
 	b.TypeID = &typeID
 	return b
@@ -243,6 +263,25 @@ func (s *IntegrationTestSuite) TestCreatePlan() {
 		assert.Equal(s.T(), paused, plan.Blocks[0].ActivityID)
 	})
 
+	s.Run("a bounded block returns its bounds and a slot inside them", func() {
+		from, to := nicosiaAt(2, 15, 0), nicosiaAt(2, 16, 0)
+		plan := s.createPlan(ctx, "Встреча", inDays(7), planBlock(greek, "Первый", "vital"), withBounds(planBlock(talk, "Встреча", "optional"), from, to))
+
+		meeting := plan.Blocks[1]
+		assert.Equal(s.T(), from.UTC().Format(time.RFC3339), meeting.NotBefore)
+		assert.Equal(s.T(), to.UTC().Format(time.RFC3339), meeting.NotAfter)
+		starts, err := time.Parse(time.RFC3339, meeting.StartsAt)
+		require.NoError(s.T(), err)
+		assert.True(s.T(), starts.Equal(from), "the first slot inside the bounds")
+		assert.False(s.T(), meeting.Missed)
+
+		stored := s.planBlocks(ctx, plan.ID)[1]
+		require.NotNil(s.T(), stored.NotBefore)
+		require.NotNil(s.T(), stored.NotAfter)
+		assert.True(s.T(), stored.NotBefore.Equal(from))
+		assert.True(s.T(), stored.NotAfter.Equal(to))
+	})
+
 	s.Run("fails and writes nothing on invalid input", func() {
 		finished := s.seedActivity(ctx, "Завершена", domain.ProgressTypeHabitProgress, domain.ActivityStatusFinished, time.Now().AddDate(0, 0, -1))
 		dropped := s.seedActivity(ctx, "Брошена", domain.ProgressTypeHabitProgress, domain.ActivityStatusDropped, time.Now().AddDate(0, 0, -1))
@@ -267,12 +306,17 @@ func (s *IntegrationTestSuite) TestCreatePlan() {
 		}
 		good := planBlock(greek, "Хороший", "vital")
 		foreignType := s.blockType(otherCtx, "чужой", allDaySchedule())
+		evening := s.blockType(ctx, "вечер", domain.PlanBlockSchedule{DurationMinutes: 60, Weekdays: []int{1, 2, 3, 4, 5, 6, 7}, WindowStart: "17:00", WindowEnd: "21:00"})
 
 		cases := []struct {
 			name   string
 			input  planning.CreatePlanInput
 			errMsg string
 		}{
+			{"not_after in the past", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{withBounds(good, time.Time{}, time.Now().Add(-time.Hour))}}, "not_after must be in the future"},
+			{"not_after not after not_before", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{withBounds(good, nicosiaAt(2, 16, 0), nicosiaAt(2, 15, 0))}}, "not_after must be after not_before"},
+			{"bounds no slot of the type fits in", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{withType(withBounds(good, nicosiaAt(2, 15, 0), nicosiaAt(2, 16, 0)), evening)}}, "fits inside the block's bounds"},
+			{"invalid not_before", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{{ActivityID: greek, Title: "B", Priority: "vital", NotBefore: "завтра"}}}, "invalid not_before"},
 			{"another user's type", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(7), Blocks: []planning.BlockInput{withType(good, foreignType)}}, "block type"},
 			{"empty focus", planning.CreatePlanInput{Focus: " ", EndsAt: inDays(7), Blocks: []planning.BlockInput{good}}, "focus is required"},
 			{"ends_at in the past", planning.CreatePlanInput{Focus: "F", EndsAt: inDays(-1), Blocks: []planning.BlockInput{good}}, "ends_at must be in the future"},
@@ -386,6 +430,30 @@ func (s *IntegrationTestSuite) TestGetPlan() {
 		added, err := time.Parse(time.RFC3339, out.Plan.Blocks[2].CreatedAt)
 		require.NoError(s.T(), err)
 		assert.WithinDuration(s.T(), time.Now(), added, time.Minute)
+	})
+
+	s.Run("unplanned: blocks added more than 6 hours after the plan", func() {
+		unplannedCtx := s.otherUserContext(s.otherUserContext(s.otherUserContext(ctx)))
+		activity := s.planActivity(unplannedCtx, "Активность")
+		userID := gateways.UserIDFromContext(unplannedCtx)
+		started := time.Now().UTC().Add(-7 * time.Hour)
+		seeded := &domain.Plan{UserID: userID, Focus: "Влёт", EndsAt: time.Now().UTC().AddDate(0, 0, 7),
+			Blocks: []domain.PlanBlock{{ActivityID: activity, Title: "Свой", Priority: domain.PlanBlockPriorityVital}}}
+		_, err := s.Repo().CreatePlan(unplannedCtx, seeded, started)
+		require.NoError(s.T(), err)
+		early := &domain.PlanBlock{UserID: userID, PlanID: seeded.ID, Position: 2, ActivityID: activity, Title: "Через 5 часов",
+			Priority: domain.PlanBlockPriorityVital, CreatedAt: started.Add(5 * time.Hour)}
+		_, err = s.Repo().CreatePlanBlock(unplannedCtx, early)
+		require.NoError(s.T(), err)
+		_, _, err = planning.AddPlanBlocks(unplannedCtx, nil, planning.AddPlanBlocksInput{Blocks: []planning.BlockInput{planBlock(activity, "Через 7 часов", "vital")}})
+		require.NoError(s.T(), err)
+
+		_, out, err := planning.GetPlan(unplannedCtx, nil, planning.GetPlanInput{})
+		require.NoError(s.T(), err)
+		require.Equal(s.T(), []string{"Свой", "Через 5 часов", "Через 7 часов"}, resultTitles(out.Plan.Blocks))
+		assert.False(s.T(), out.Plan.Blocks[0].Unplanned)
+		assert.False(s.T(), out.Plan.Blocks[1].Unplanned)
+		assert.True(s.T(), out.Plan.Blocks[2].Unplanned)
 	})
 
 	s.Run("blocks without a type are of the default type: 60 min slots", func() {
@@ -666,12 +734,68 @@ func (s *IntegrationTestSuite) TestEditPlanBlock() {
 		assert.NotEmpty(s.T(), out.Block.StartsAt)
 	})
 
+	s.Run("sets and clears the bounds", func() {
+		day := s.dayType(ctx)
+		from, to := nicosiaAt(2, 15, 0), nicosiaAt(2, 16, 0)
+		_, out, err := planning.EditPlanBlock(ctx, nil, planning.EditPlanBlockInput{BlockID: blockID, TypeID: &day,
+			NotBefore: util.Ptr(from.Format(time.RFC3339)), NotAfter: util.Ptr(to.Format(time.RFC3339))})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), from.UTC().Format(time.RFC3339), out.Block.StartsAt)
+		stored := s.planBlocks(ctx, plan.ID)[0]
+		require.NotNil(s.T(), stored.NotAfter)
+		assert.True(s.T(), stored.NotAfter.Equal(to))
+
+		_, out, err = planning.EditPlanBlock(ctx, nil, planning.EditPlanBlockInput{BlockID: blockID, NotBefore: util.Ptr(""), NotAfter: util.Ptr("")})
+		require.NoError(s.T(), err)
+		assert.Empty(s.T(), out.Block.NotBefore)
+		assert.Empty(s.T(), out.Block.NotAfter)
+		stored = s.planBlocks(ctx, plan.ID)[0]
+		assert.Nil(s.T(), stored.NotBefore)
+		assert.Nil(s.T(), stored.NotAfter)
+	})
+
+	s.Run("moves a missed block to new bounds", func() {
+		// A meeting an hour ago, written straight to the repository: the
+		// tools only accept not_after in the future.
+		missedFrom, missedTo := time.Now().UTC().Add(-2*time.Hour), time.Now().UTC().Add(-time.Hour)
+		day := s.dayType(ctx)
+		missed := &domain.PlanBlock{UserID: gateways.UserIDFromContext(ctx), PlanID: plan.ID, Position: 10, ActivityID: greek, TypeID: &day,
+			Title: "Прошедшая встреча", Priority: domain.PlanBlockPriorityOptional, NotBefore: &missedFrom, NotAfter: &missedTo}
+		_, err := s.Repo().CreatePlanBlock(ctx, missed)
+		require.NoError(s.T(), err)
+
+		_, got, err := planning.GetPlan(ctx, nil, planning.GetPlanInput{})
+		require.NoError(s.T(), err)
+		var before planning.BlockResult
+		for _, b := range got.Plan.Blocks {
+			if b.ID == missed.ID {
+				before = b
+			}
+		}
+		assert.True(s.T(), before.Missed)
+		assert.NotEqual(s.T(), missed.ID, *got.Plan.CurrentBlockID)
+
+		from, to := nicosiaAt(3, 10, 0), nicosiaAt(3, 11, 0)
+		_, out, err := planning.EditPlanBlock(ctx, nil, planning.EditPlanBlockInput{BlockID: missed.ID,
+			NotBefore: util.Ptr(from.Format(time.RFC3339)), NotAfter: util.Ptr(to.Format(time.RFC3339))})
+		require.NoError(s.T(), err)
+		assert.False(s.T(), out.Block.Missed)
+		assert.Equal(s.T(), from.UTC().Format(time.RFC3339), out.Block.StartsAt)
+	})
+
 	foreignType := s.blockType(s.otherUserContext(ctx), "чужой", allDaySchedule())
+	narrow := s.blockType(ctx, "утро", domain.PlanBlockSchedule{DurationMinutes: 30, Weekdays: []int{1, 2, 3, 4, 5, 6, 7}, WindowStart: "07:00", WindowEnd: "08:00"})
+	boundedDay := s.dayType(ctx)
+	_, _, err := planning.EditPlanBlock(ctx, nil, planning.EditPlanBlockInput{BlockID: blockID, TypeID: &boundedDay,
+		NotBefore: util.Ptr(nicosiaAt(2, 15, 0).Format(time.RFC3339)), NotAfter: util.Ptr(nicosiaAt(2, 16, 0).Format(time.RFC3339))})
+	require.NoError(s.T(), err)
 	cases := []struct {
 		name   string
 		input  planning.EditPlanBlockInput
 		errMsg string
 	}{
+		{"a type that doesn't fit the bounds", planning.EditPlanBlockInput{BlockID: blockID, TypeID: &narrow}, "fits inside the block's bounds"},
+		{"not_after in the past", planning.EditPlanBlockInput{BlockID: blockID, NotBefore: util.Ptr(""), NotAfter: util.Ptr(time.Now().Add(-time.Hour).Format(time.RFC3339))}, "not_after must be in the future"},
 		{"no fields", planning.EditPlanBlockInput{BlockID: blockID}, "at least one"},
 		{"another user's type", planning.EditPlanBlockInput{BlockID: blockID, TypeID: &foreignType}, "block type"},
 		{"done block", planning.EditPlanBlockInput{BlockID: doneID, Title: util.Ptr("X")}, "already done"},

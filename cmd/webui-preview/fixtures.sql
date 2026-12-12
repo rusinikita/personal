@@ -159,6 +159,17 @@ INSERT INTO plan_blocks (user_id, plan_id, position, activity_id, step_id, idea_
     (1, 2, 11, 1, NULL, NULL, NULL, 'Read the iCalendar RFC', 'optional', NULL, now() - interval '2 days', now() - interval '2 days'),
     (1, 2, 12, 8, NULL, NULL, 5, 'Sailing club open day', 'optional', NULL, now() - interval '2 days', now() - interval '2 days');
 
+-- Bounded blocks: a meeting tomorrow 15:00–16:00 Nicosia, a block bounded to
+-- an hour that ended two hours ago (missed, shown at its past slot), and one
+-- with only not_before, added a day after the plan (unplanned).
+INSERT INTO plan_blocks (user_id, plan_id, position, activity_id, step_id, idea_id, type_id, title, priority, not_before, not_after, progress_point_id, created_at, updated_at) VALUES
+    (1, 2, 13, 4, NULL, NULL, 4, 'Doctor appointment', 'important',
+        ((date_trunc('day', now() AT TIME ZONE 'Asia/Nicosia') + interval '1 day 15 hours') AT TIME ZONE 'Asia/Nicosia') AT TIME ZONE 'UTC',
+        ((date_trunc('day', now() AT TIME ZONE 'Asia/Nicosia') + interval '1 day 16 hours') AT TIME ZONE 'Asia/Nicosia') AT TIME ZONE 'UTC',
+        NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 14, 1, NULL, NULL, 4, 'Sync with the designer', 'optional', now() - interval '3 hours', now() - interval '2 hours', NULL, now() - interval '2 days', now() - interval '2 days'),
+    (1, 2, 15, 8, NULL, NULL, 4, 'Retro of the week', 'vital', now() + interval '4 days', NULL, NULL, now() - interval '1 day', now() - interval '1 day');
+
 -- =====================================================
 -- Docs
 -- =====================================================

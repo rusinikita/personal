@@ -326,3 +326,100 @@ func (s *IntegrationTestSuite) TestLayOut_DefaultType() {
 			"the vital default block takes 08:00–09:00, the whole quick window, so quick moves to tomorrow")
 	})
 }
+
+// boundedBlock is layoutBlock with time bounds; nil leaves a bound out.
+func boundedBlock(id int64, typeID int64, priority domain.PlanBlockPriority, notBefore, notAfter *time.Time) domain.PlanBlock {
+	b := layoutBlock(id, typeID, priority)
+	b.NotBefore, b.NotAfter = notBefore, notAfter
+	return b
+}
+
+func (s *IntegrationTestSuite) TestLayOut_Bounds() {
+	ptr := func(t time.Time) *time.Time { return &t }
+
+	s.Run("not_before: the planning block made on Sunday goes to next Saturday, blocks behind it take the earlier slots", func() {
+		blocks := s.layOut(s.at(13, 10, 0), s.at(20, 0, 0),
+			boundedBlock(1, weekendType, "vital", ptr(s.at(19, 0, 0)), nil), layoutBlock(2, weekendType, "vital"))
+		assert.Equal(s.T(), []string{"19 18:00", "13 18:00"}, s.starts(blocks))
+	})
+
+	s.Run("a meeting bounded 15:30–16:30 on the default type gets exactly that hour, off the 00:00 grid", func() {
+		blocks := s.layOut(s.at(7, 7, 0), s.at(14, 0, 0),
+			boundedBlock(1, 0, "optional", ptr(s.at(7, 15, 30)), ptr(s.at(7, 16, 30))))
+		assert.Equal(s.T(), []string{"07 15:30"}, s.starts(blocks))
+		assert.Equal(s.T(), s.at(7, 16, 30), *blocks[0].EndsAt)
+		assert.False(s.T(), blocks[0].Missed)
+	})
+
+	s.Run("bounded blocks go first: a vital unbounded block moves away from a bounded optional one", func() {
+		blocks := s.layOut(s.at(7, 7, 0), s.at(14, 0, 0),
+			layoutBlock(1, shortType, "vital"), boundedBlock(2, workType, "optional", ptr(s.at(7, 14, 0)), ptr(s.at(7, 15, 0))))
+		assert.Equal(s.T(), []string{"07 15:00", "07 14:00"}, s.starts(blocks))
+	})
+
+	s.Run("two bounded blocks: the earlier not_after first", func() {
+		blocks := s.layOut(s.at(7, 7, 0), s.at(14, 0, 0),
+			boundedBlock(1, workType, "vital", ptr(s.at(7, 14, 0)), ptr(s.at(7, 16, 0))),
+			boundedBlock(2, workType, "optional", ptr(s.at(7, 14, 0)), ptr(s.at(7, 15, 0))))
+		assert.Equal(s.T(), []string{"07 15:00", "07 14:00"}, s.starts(blocks))
+	})
+
+	s.Run("two meetings bounded to the same hour both get it, overlapping", func() {
+		blocks := s.layOut(s.at(7, 7, 0), s.at(14, 0, 0),
+			boundedBlock(1, 0, "vital", ptr(s.at(7, 15, 0)), ptr(s.at(7, 16, 0))),
+			boundedBlock(2, 0, "vital", ptr(s.at(7, 15, 0)), ptr(s.at(7, 16, 0))))
+		assert.Equal(s.T(), []string{"07 15:00", "07 15:00"}, s.starts(blocks))
+		assert.False(s.T(), blocks[1].Missed)
+	})
+
+	s.Run("not_after passed: missed at the last slot inside the bounds, in the past", func() {
+		blocks := s.layOut(s.at(7, 16, 0), s.at(14, 0, 0),
+			boundedBlock(1, 0, "optional", ptr(s.at(7, 15, 0)), ptr(s.at(7, 16, 0))))
+		assert.Equal(s.T(), []string{"07 15:00"}, s.starts(blocks))
+		assert.True(s.T(), blocks[0].Missed)
+
+		tueThu := s.layOut(s.at(11, 10, 0), s.at(14, 0, 0),
+			boundedBlock(1, quickType, "vital", ptr(s.at(8, 0, 0)), ptr(s.at(11, 0, 0))))
+		assert.Equal(s.T(), []string{"10 08:45"}, s.starts(tueThu), "Thursday's last quick slot")
+		assert.True(s.T(), tueThu[0].Missed)
+	})
+
+	s.Run("a missed block doesn't count toward the daily limit", func() {
+		blocks := s.layOut(s.at(7, 12, 0), s.at(14, 0, 0),
+			boundedBlock(1, 0, "vital", ptr(s.at(7, 10, 0)), ptr(s.at(7, 11, 0))), layoutBlock(2, 0, "vital"), layoutBlock(3, 0, "vital"))
+		assert.Equal(s.T(), []string{"07 10:00", "07 12:00", "07 13:00"}, s.starts(blocks))
+		assert.True(s.T(), blocks[0].Missed)
+	})
+
+	s.Run("FitsBounds", func() {
+		quick := layoutTypes()[0]
+		now := s.at(7, 7, 0)
+		assert.True(s.T(), planning.FitsBounds(quick, ptr(s.at(7, 8, 0)), ptr(s.at(7, 8, 30)), now, s.nicosia()))
+		assert.True(s.T(), planning.FitsBounds(quick, ptr(s.at(9, 0, 0)), nil, now, s.nicosia()))
+		assert.False(s.T(), planning.FitsBounds(quick, ptr(s.at(7, 15, 0)), ptr(s.at(7, 16, 0)), now, s.nicosia()), "outside the window")
+		assert.False(s.T(), planning.FitsBounds(quick, ptr(s.at(7, 8, 0)), ptr(s.at(7, 8, 10)), now, s.nicosia()), "shorter than the duration")
+	})
+
+	s.Run("a missed block is never current", func() {
+		plan := &domain.Plan{EndsAt: s.at(14, 0, 0), Blocks: []domain.PlanBlock{
+			boundedBlock(1, 0, "vital", ptr(s.at(7, 15, 0)), ptr(s.at(7, 16, 0))), layoutBlock(2, quickType, "optional"),
+		}}
+		planning.LayOut(plan, layoutTypes(), s.at(7, 16, 0), s.nicosia())
+		current := planning.CurrentBlock(plan, s.at(7, 16, 0))
+		require.NotNil(s.T(), current)
+		assert.Equal(s.T(), int64(2), current.ID)
+	})
+
+	s.Run("a type whose only pending blocks are bounded isn't active", func() {
+		plan := &domain.Plan{EndsAt: s.at(21, 0, 0), Blocks: []domain.PlanBlock{
+			boundedBlock(1, workType, "vital", ptr(s.at(7, 14, 0)), ptr(s.at(7, 18, 0))),
+		}}
+		types, next := planning.ActiveTypes(plan, layoutTypes(), s.at(7, 14, 30), s.nicosia())
+		var names []string
+		for _, t := range types {
+			names = append(names, t.Name)
+		}
+		assert.Equal(s.T(), []string{"default"}, names)
+		assert.False(s.T(), next)
+	})
+}

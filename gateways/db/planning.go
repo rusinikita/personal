@@ -161,11 +161,11 @@ func (r *repository) DeletePlan(ctx context.Context, planID int64, userID int64)
 
 func insertPlanBlock(ctx context.Context, tx pgx.Tx, block *domain.PlanBlock) error {
 	err := tx.QueryRow(ctx, `
-		INSERT INTO plan_blocks (user_id, plan_id, position, activity_id, step_id, idea_id, type_id, title, priority, progress_point_id, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+		INSERT INTO plan_blocks (user_id, plan_id, position, activity_id, step_id, idea_id, type_id, title, priority, not_before, not_after, progress_point_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)
 		RETURNING id`,
 		block.UserID, block.PlanID, block.Position, block.ActivityID, block.StepID, block.IdeaID, block.TypeID,
-		block.Title, block.Priority, block.ProgressPointID, block.CreatedAt,
+		block.Title, block.Priority, block.NotBefore, block.NotAfter, block.ProgressPointID, block.CreatedAt,
 	).Scan(&block.ID)
 	if err != nil {
 		return fmt.Errorf("failed to insert plan block: %w", err)
@@ -194,7 +194,7 @@ func (r *repository) ListPlanBlocks(ctx context.Context, planIDs []int64, userID
 	sql, args, err := psql().
 		Select(
 			"b.id", "b.user_id", "b.plan_id", "b.position", "b.activity_id", "b.step_id", "b.idea_id", "b.type_id",
-			"b.title", "b.priority", "b.progress_point_id", "b.created_at", "b.updated_at",
+			"b.title", "b.priority", "b.not_before", "b.not_after", "b.progress_point_id", "b.created_at", "b.updated_at",
 			"a.name", "s.name", "t.name", "p.created_at",
 		).
 		From("plan_blocks b").
@@ -220,7 +220,7 @@ func (r *repository) ListPlanBlocks(ctx context.Context, planIDs []int64, userID
 		var b domain.PlanBlock
 		err := rows.Scan(
 			&b.ID, &b.UserID, &b.PlanID, &b.Position, &b.ActivityID, &b.StepID, &b.IdeaID, &b.TypeID,
-			&b.Title, &b.Priority, &b.ProgressPointID, &b.CreatedAt, &b.UpdatedAt,
+			&b.Title, &b.Priority, &b.NotBefore, &b.NotAfter, &b.ProgressPointID, &b.CreatedAt, &b.UpdatedAt,
 			&b.ActivityName, &b.StepName, &b.TypeName, &b.DoneAt,
 		)
 		if err != nil {
@@ -237,9 +237,9 @@ func (r *repository) UpdatePlanBlock(ctx context.Context, block *domain.PlanBloc
 
 	result, err := r.db.Exec(ctx, `
 		UPDATE plan_blocks
-		SET position = $1, title = $2, step_id = $3, idea_id = $4, type_id = $5, priority = $6, progress_point_id = $7, updated_at = $8
-		WHERE id = $9 AND user_id = $10`,
-		block.Position, block.Title, block.StepID, block.IdeaID, block.TypeID, block.Priority, block.ProgressPointID, block.UpdatedAt,
+		SET position = $1, title = $2, step_id = $3, idea_id = $4, type_id = $5, priority = $6, not_before = $7, not_after = $8, progress_point_id = $9, updated_at = $10
+		WHERE id = $11 AND user_id = $12`,
+		block.Position, block.Title, block.StepID, block.IdeaID, block.TypeID, block.Priority, block.NotBefore, block.NotAfter, block.ProgressPointID, block.UpdatedAt,
 		block.ID, block.UserID,
 	)
 	if err != nil {

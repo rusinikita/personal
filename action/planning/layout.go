@@ -119,6 +119,88 @@ func parseWindow(t domain.PlanBlockType) (typeWindow, bool) {
 	return w, true
 }
 
+// midnight is the start of t's calendar day in loc.
+func midnight(t time.Time, loc *time.Location) time.Time {
+	local := t.In(loc)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+}
+
+// nextDay is the midnight after day's.
+func nextDay(day time.Time, loc *time.Location) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc)
+}
+
+// boundedSlots are the type's slots on day (a midnight in loc) that fit
+// inside the bounds: back to back from the later of the window start and
+// notBefore, ending by the earlier of the window end and notAfter. Nil when
+// day isn't one of the window's weekdays.
+func boundedSlots(w typeWindow, day time.Time, notBefore, notAfter *time.Time, loc *time.Location) []slot {
+	if !w.weekdays[isoWeekday(day)] {
+		return nil
+	}
+	// Wall-clock times through time.Date, so a DST change doesn't shift the window.
+	start := time.Date(day.Year(), day.Month(), day.Day(), w.start/60, w.start%60, 0, 0, loc)
+	end := time.Date(day.Year(), day.Month(), day.Day(), w.end/60, w.end%60, 0, 0, loc)
+	if notBefore != nil && notBefore.After(start) {
+		start = *notBefore
+	}
+	if notAfter != nil && notAfter.Before(end) {
+		end = *notAfter
+	}
+	var slots []slot
+	for s := start; !s.Add(w.duration).After(end); s = s.Add(w.duration) {
+		slots = append(slots, slot{start: s, end: s.Add(w.duration)})
+	}
+	return slots
+}
+
+// FitsBounds reports whether at least one slot of the type that ends after
+// now fits inside the bounds, on the type's window alone (other blocks and
+// the daily limit ignored); the validation of a block's bounds.
+func FitsBounds(blockType domain.PlanBlockType, notBefore, notAfter *time.Time, now time.Time, loc *time.Location) bool {
+	w, ok := parseWindow(blockType)
+	if !ok {
+		return false
+	}
+	from := now
+	if notBefore != nil && notBefore.After(from) {
+		from = *notBefore
+	}
+	last := now.Add(layoutHorizon)
+	if notAfter != nil && notAfter.Before(last) {
+		last = *notAfter
+	}
+	for day := midnight(from, loc); !day.After(last); day = nextDay(day, loc) {
+		for _, s := range boundedSlots(w, day, notBefore, notAfter, loc) {
+			if s.end.After(now) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// boundedOrder sorts bounded blocks for the layout: the earliest not_after
+// first, blocks with only not_before after them by not_before, then by
+// position.
+func boundedOrder(blocks []*domain.PlanBlock) {
+	sort.SliceStable(blocks, func(i, j int) bool {
+		a, b := blocks[i], blocks[j]
+		switch {
+		case a.NotAfter != nil && b.NotAfter == nil:
+			return true
+		case a.NotAfter == nil && b.NotAfter != nil:
+			return false
+		case a.NotAfter != nil && !a.NotAfter.Equal(*b.NotAfter):
+			return a.NotAfter.Before(*b.NotAfter)
+		}
+		if a.NotBefore != nil && b.NotBefore != nil && !a.NotBefore.Equal(*b.NotBefore) {
+			return a.NotBefore.Before(*b.NotBefore)
+		}
+		return a.Position < b.Position
+	})
+}
+
 // dayKey is the calendar day of t in loc.
 func dayKey(t time.Time, loc *time.Location) string {
 	return t.In(loc).Format("2006-01-02")
@@ -126,10 +208,13 @@ func dayKey(t time.Time, loc *time.Location) string {
 
 // LayOut fills StartsAt / EndsAt of the plan's blocks at now: pending typed
 // blocks of an open plan from the types' windows, done typed blocks from
-// DoneAt; untyped blocks are of the default type and get its name. Pending
-// blocks don't stop at the plan's end: each gets its nearest slot as if the
-// period went on (see PastEnd). Pending blocks of an expired plan get none.
-// Pure: no DB, no clock.
+// DoneAt; untyped blocks are of the default type and get its name. Bounded
+// blocks go first, each in its earliest free slot inside its bounds (taken
+// or not: two bounded blocks may overlap); one with no slot left after now is
+// Missed at its last slot inside the bounds, in the past. Then the other
+// pending blocks around them. Pending blocks don't stop at the plan's end:
+// each gets its nearest slot as if the period went on (see PastEnd). Pending
+// blocks of an expired plan get none. Pure: no DB, no clock.
 func LayOut(plan *domain.Plan, types []domain.PlanBlockType, now time.Time, loc *time.Location) {
 	windows := map[int64]typeWindow{}
 	for _, t := range withDefault(types) {
@@ -150,9 +235,10 @@ func LayOut(plan *domain.Plan, types []domain.PlanBlockType, now time.Time, loc 
 
 	queues := map[int64][]*domain.PlanBlock{}
 	var typeOrder []int64
+	var bounded []*domain.PlanBlock
 	for i := range plan.Blocks {
 		b := &plan.Blocks[i]
-		b.StartsAt, b.EndsAt = nil, nil
+		b.StartsAt, b.EndsAt, b.Missed = nil, nil, false
 		if b.TypeID == nil {
 			name := DefaultTypeName
 			b.TypeName = &name
@@ -171,6 +257,10 @@ func LayOut(plan *domain.Plan, types []domain.PlanBlockType, now time.Time, loc 
 			}
 			continue
 		}
+		if b.Bounded() {
+			bounded = append(bounded, b)
+			continue
+		}
 		if _, seen := queues[key]; !seen {
 			typeOrder = append(typeOrder, key)
 		}
@@ -182,13 +272,103 @@ func LayOut(plan *domain.Plan, types []domain.PlanBlockType, now time.Time, loc 
 	}
 
 	var taken []slot
+	isFree := func(s slot) bool {
+		for _, t := range taken {
+			if s.overlaps(t) {
+				return false
+			}
+		}
+		return true
+	}
+	place := func(b *domain.PlanBlock, typeID int64, s slot) {
+		start, end := s.start, s.end
+		b.StartsAt, b.EndsAt = &start, &end
+		taken = append(taken, s)
+		addCount(typeID, dayKey(start, loc))
+	}
+	horizon := now.Add(layoutHorizon)
+
+	// placeBounded puts a bounded block in its earliest free slot inside the
+	// bounds that ends after now (the daily limit kept), else the earliest
+	// such slot even if taken; false when the bounds have none left.
+	placeBounded := func(b *domain.PlanBlock, typeID int64, notBefore, notAfter *time.Time) bool {
+		w := windows[typeID]
+		from := now
+		if notBefore != nil && notBefore.After(from) {
+			from = *notBefore
+		}
+		last := horizon
+		if notAfter != nil && notAfter.Before(last) {
+			last = *notAfter
+		}
+		var fallback *slot
+		for day := midnight(from, loc); !day.After(last); day = nextDay(day, loc) {
+			underLimit := w.maxPerDay == 0 || count[typeID][dayKey(day, loc)] < w.maxPerDay
+			for _, s := range boundedSlots(w, day, notBefore, notAfter, loc) {
+				if !s.end.After(now) {
+					continue
+				}
+				if fallback == nil {
+					fallback = &s
+				}
+				if underLimit && isFree(s) {
+					place(b, typeID, s)
+					return true
+				}
+			}
+		}
+		if fallback != nil {
+			place(b, typeID, *fallback)
+			return true
+		}
+		return false
+	}
+
+	// missedSlot is the last slot inside the bounds, all of them in the past
+	// by now; false when the bounds hold no slot of the type at all.
+	missedSlot := func(typeID int64, notBefore, notAfter *time.Time) (slot, bool) {
+		if notAfter == nil {
+			return slot{}, false
+		}
+		w := windows[typeID]
+		first := notAfter.Add(-layoutHorizon)
+		if notBefore != nil && notBefore.After(first) {
+			first = *notBefore
+		}
+		for day := midnight(*notAfter, loc); !day.Before(midnight(first, loc)); day = time.Date(day.Year(), day.Month(), day.Day()-1, 0, 0, 0, 0, loc) {
+			if slots := boundedSlots(w, day, notBefore, notAfter, loc); len(slots) > 0 {
+				return slots[len(slots)-1], true
+			}
+		}
+		return slot{}, false
+	}
+
+	boundedOrder(bounded)
+	for _, b := range bounded {
+		typeID := typeKey(*b)
+		if placeBounded(b, typeID, b.NotBefore, b.NotAfter) {
+			continue
+		}
+		if s, ok := missedSlot(typeID, b.NotBefore, b.NotAfter); ok {
+			start, end := s.start, s.end
+			b.StartsAt, b.EndsAt, b.Missed = &start, &end, true
+			continue
+		}
+		// The bounds hold no slot of the type (the type was edited after
+		// them): the first slot of the type after the bounds.
+		after := b.NotAfter
+		if b.NotBefore != nil && (after == nil || b.NotBefore.After(*after)) {
+			after = b.NotBefore
+		}
+		placeBounded(b, typeID, after, nil)
+	}
+
 	// from[type] is where the search for the type's next free slot starts:
 	// taken slots only grow, so a later search never finds an earlier slot.
 	from := map[int64]time.Time{}
 
 	// nextFree is the type's first free slot at or after from[type]; false
 	// when none starts within the search horizon.
-	horizon := now.Add(layoutHorizon)
 	nextFree := func(typeID int64) (slot, bool) {
 		w := windows[typeID]
 		startDay := from[typeID]
@@ -209,14 +389,7 @@ func LayOut(plan *domain.Plan, types []domain.PlanBlockType, now time.Time, loc 
 					if !s.end.After(now) || s.start.Before(from[typeID]) {
 						continue
 					}
-					free := true
-					for _, t := range taken {
-						if s.overlaps(t) {
-							free = false
-							break
-						}
-					}
-					if free {
+					if isFree(s) {
 						return s, true
 					}
 				}
@@ -270,17 +443,14 @@ func LayOut(plan *domain.Plan, types []domain.PlanBlockType, now time.Time, loc 
 			}
 		}
 
-		start, end := winner.slot.start, winner.slot.end
-		winner.block.StartsAt, winner.block.EndsAt = &start, &end
-		taken = append(taken, winner.slot)
-		addCount(winner.typeID, dayKey(start, loc))
+		place(winner.block, winner.typeID, winner.slot)
 		queues[winner.typeID] = queues[winner.typeID][1:]
 	}
 }
 
-// CurrentBlock is the pending block with the earliest slot, else the first
-// pending block in queue order; nil when none is pending or the plan has
-// expired at now.
+// CurrentBlock is the pending block with the earliest slot, missed ones left
+// out, else the first pending block in queue order; nil when none is pending
+// or the plan has expired at now.
 func CurrentBlock(plan *domain.Plan, now time.Time) *domain.PlanBlock {
 	if !plan.EndsAt.After(now) {
 		return nil
@@ -289,6 +459,9 @@ func CurrentBlock(plan *domain.Plan, now time.Time) *domain.PlanBlock {
 	for i := range plan.Blocks {
 		b := &plan.Blocks[i]
 		if b.Done() {
+			continue
+		}
+		if b.Missed {
 			continue
 		}
 		if firstPending == nil {
@@ -357,7 +530,7 @@ func NextWindowStart(plan *domain.Plan, t domain.PlanBlockType, now time.Time, l
 // ActiveTypes are the active types at now (see Overview in the planning
 // spec): the user's types with pending blocks in the plan whose window is
 // open (today is one of its weekdays, start ≤ now < end, not at its daily
-// limit with the plan's blocks done today); when there are none, the ones
+// limit with the plan's blocks done today; bounded blocks don't count); when there are none, the ones
 // with pending blocks whose window opens next, with next = true. The default
 // type (ID 0) is added while its window is open and it isn't at its limit,
 // but doesn't count as an open window. Sorted by window start, then id.
@@ -366,7 +539,7 @@ func ActiveTypes(plan *domain.Plan, types []domain.PlanBlockType, now time.Time,
 	done := doneByDay(plan, loc)
 	pending := map[int64]bool{}
 	for _, b := range plan.Blocks {
-		if !b.Done() {
+		if !b.Done() && !b.Bounded() {
 			pending[typeKey(b)] = true
 		}
 	}

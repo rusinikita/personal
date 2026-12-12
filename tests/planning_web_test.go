@@ -712,3 +712,67 @@ func (s *IntegrationTestSuite) TestPlanWeb_NextWindow() {
 	w := serve(s.planRouter(ctx), http.MethodPost, fmt.Sprintf("/web/plan/blocks/%d/raise", shown["K3"].ID), url.Values{})
 	assert.Equal(s.T(), http.StatusSeeOther, w.Code)
 }
+
+// seedMissedBlock writes a pending all-day-type block bounded to an hour that
+// ended an hour ago straight to the repository (the tools only accept
+// not_after in the future), so it is missed.
+func (s *IntegrationTestSuite) seedMissedBlock(ctx context.Context, planID, activityID int64, title string) (from, to time.Time) {
+	day := s.dayType(ctx)
+	from, to = time.Now().UTC().Add(-2*time.Hour).Truncate(time.Second), time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	_, err := s.Repo().CreatePlanBlock(ctx, &domain.PlanBlock{UserID: gateways.UserIDFromContext(ctx), PlanID: planID, Position: 100,
+		ActivityID: activityID, TypeID: &day, Title: title, Priority: domain.PlanBlockPriorityOptional, NotBefore: &from, NotAfter: &to})
+	require.NoError(s.T(), err)
+	return from, to
+}
+
+func (s *IntegrationTestSuite) TestPlanWeb_Bounds() {
+	ctx := s.Context()
+	greek := s.planActivity(ctx, "Греческий")
+	meetingFrom, meetingTo := nicosiaAt(2, 15, 0), nicosiaAt(2, 16, 0)
+	deadline := nicosiaAt(5, 12, 0)
+	// Not today, so the deadline block doesn't take the current slot.
+	closed := s.blockType(ctx, "закрыт", closedSchedule())
+	plan := s.createPlan(ctx, "Рамки", inDays(7),
+		planBlock(greek, "Первый", "vital"), planBlock(greek, "Второй", "vital"),
+		withBounds(planBlock(greek, "Встреча", "optional"), meetingFrom, meetingTo),
+		withBounds(planBlock(greek, "Ритуал", "vital"), nicosiaAt(4, 0, 0), time.Time{}),
+		withType(withBounds(planBlock(greek, "Дедлайн", "important"), time.Time{}, deadline), closed))
+	_, _, err := planning.AddPlanBlocks(ctx, nil, planning.AddPlanBlocksInput{Blocks: []planning.BlockInput{
+		withBounds(planBlock(greek, "Точная", "vital"), nicosiaAt(3, 10, 0), nicosiaAt(3, 11, 0))}})
+	require.NoError(s.T(), err)
+	s.seedMissedBlock(ctx, plan.ID, greek, "Прошедшая")
+	shown := s.shownBlocks(ctx)
+	require.True(s.T(), shown["Прошедшая"].Missed)
+
+	html := serve(s.planRouter(ctx), http.MethodGet, "/web/plan", nil).Body.String()
+	s.Run("a bounded block shows its bounds short and has no raise arrow", func() {
+		assert.Contains(s.T(), html, "<tr><td>"+s.planSlot(shown["Встреча"])+" (15:00–16:00)</td><td>Встреча</td>", "bounds on the slot's day are just times")
+		assert.Contains(s.T(), html, "<tr><td>"+s.planSlot(shown["Ритуал"])+" ("+"с "+nicosiaAt(4, 0, 0).Format("02.01")+")</td><td>Ритуал</td>", "a bound at 00:00 is just its date")
+		assert.Contains(s.T(), html, "<tr><td>"+s.planSlot(shown["Дедлайн"])+" (до "+s.planDay(deadline)+", 12:00)</td><td>Дедлайн</td>", "a bound on another day has its day and time")
+		assert.Contains(s.T(), html, "<tr><td>"+s.planSlot(shown["Точная"])+"</td><td>Точная</td>", "bounds equal to the slot aren't shown")
+		assert.NotContains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/raise"`, shown["Встреча"].ID))
+		assert.Contains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/raise"`, shown["Второй"].ID))
+	})
+
+	s.Run("a missed block is listed first at its past slot and isn't current", func() {
+		missedRow := "<tr><td>" + s.planSlot(shown["Прошедшая"]) + ", прошёл</td><td>Прошедшая</td>"
+		require.Contains(s.T(), html, missedRow)
+		assert.Less(s.T(), strings.Index(html, missedRow), strings.Index(html, "<td>Второй</td>"))
+		assert.Contains(s.T(), html, "<header><strong>Первый</strong></header>")
+		assert.NotContains(s.T(), html, fmt.Sprintf(`action="/web/plan/blocks/%d/raise"`, shown["Прошедшая"].ID))
+
+		eink := serve(s.screenRouter(), http.MethodGet, "/web/plan/eink?key="+s.screenKey(ctx), nil).Body.String()
+		assert.Contains(s.T(), eink, "Первый")
+		assert.NotContains(s.T(), eink, "Прошедшая", "neither current nor next on the e-ink page")
+	})
+
+	s.Run("the calendar's done link marks a missed block", func() {
+		w := serve(s.planRouter(ctx), http.MethodGet, fmt.Sprintf("/web/plan/blocks/%d/done", shown["Прошедшая"].ID), nil)
+		assert.Equal(s.T(), http.StatusSeeOther, w.Code)
+		for _, b := range s.planBlocks(ctx, plan.ID) {
+			if b.ID == shown["Прошедшая"].ID {
+				assert.True(s.T(), b.Done())
+			}
+		}
+	})
+}

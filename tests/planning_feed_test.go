@@ -188,3 +188,18 @@ func (s *IntegrationTestSuite) TestPlanFeed_Empty() {
 	assert.Empty(s.T(), s.parseFeed(w.Body.String()))
 	assert.Contains(s.T(), w.Body.String(), "VERSION:2.0\r\n")
 }
+
+func (s *IntegrationTestSuite) TestPlanFeed_Missed() {
+	ctx := s.Context()
+	greek := s.planActivity(ctx, "Греческий")
+	plan := s.createPlan(ctx, "Фокус", inDays(7), planBlock(greek, "Обычный", "vital"))
+	s.seedMissedBlock(ctx, plan.ID, greek, "Прошедшая")
+	missed := s.shownBlocks(ctx)["Прошедшая"]
+	require.True(s.T(), missed.Missed)
+
+	event, ok := s.feedEvents(ctx)[missed.ID]
+	require.True(s.T(), ok, "a missed block stays in the feed")
+	assert.Equal(s.T(), icsUTC(s.T(), missed.StartsAt), event["DTSTART"])
+	assert.Equal(s.T(), icsUTC(s.T(), missed.EndsAt), event["DTEND"])
+	assert.Contains(s.T(), event["DESCRIPTION"], fmt.Sprintf("/web/plan/blocks/%d/done", missed.ID))
+}

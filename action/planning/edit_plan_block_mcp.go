@@ -24,17 +24,22 @@ Inputs:
 - step_id: (optional) an active step of the block's activity; 0 clears it
 - idea_id: (optional) an idea in status spike; 0 clears it
 - type_id: (optional) another block type (list_plan_block_types); can't be cleared
+- not_before: (optional) ISO8601 bound: the slot starts no earlier, inside the type's window; empty string clears it
+- not_after: (optional) ISO8601 bound in the future: the slot ends no later; empty string clears it
+The bounds are re-checked against the resulting type: at least one slot of the type must fit inside them. Editing the bounds is how a missed block gets a new time.
 
 The activity can't change: delete the block and add a new one. A done block or a block of an ended plan fails.`,
 }
 
 type EditPlanBlockInput struct {
-	BlockID  int64   `json:"block_id" jsonschema:"Block ID"`
-	Title    *string `json:"title,omitempty" jsonschema:"New title"`
-	Priority *string `json:"priority,omitempty" jsonschema:"vital, important or optional"`
-	StepID   *int64  `json:"step_id,omitempty" jsonschema:"Active step of the block's activity; 0 clears it"`
-	IdeaID   *int64  `json:"idea_id,omitempty" jsonschema:"Idea in status spike; 0 clears it"`
-	TypeID   *int64  `json:"type_id,omitempty" jsonschema:"Another block type; can't be cleared"`
+	BlockID   int64   `json:"block_id" jsonschema:"Block ID"`
+	Title     *string `json:"title,omitempty" jsonschema:"New title"`
+	Priority  *string `json:"priority,omitempty" jsonschema:"vital, important or optional"`
+	StepID    *int64  `json:"step_id,omitempty" jsonschema:"Active step of the block's activity; 0 clears it"`
+	IdeaID    *int64  `json:"idea_id,omitempty" jsonschema:"Idea in status spike; 0 clears it"`
+	TypeID    *int64  `json:"type_id,omitempty" jsonschema:"Another block type; can't be cleared"`
+	NotBefore *string `json:"not_before,omitempty" jsonschema:"Bound (ISO8601): the slot starts no earlier; empty string clears it"`
+	NotAfter  *string `json:"not_after,omitempty" jsonschema:"Bound (ISO8601), in the future: the slot ends no later; empty string clears it"`
 }
 
 type EditPlanBlockOutput struct {
@@ -52,8 +57,8 @@ func EditPlanBlock(ctx context.Context, _ *mcp.CallToolRequest, input EditPlanBl
 		return nil, EditPlanBlockOutput{}, fmt.Errorf("user_id not available in context")
 	}
 
-	if input.Title == nil && input.Priority == nil && input.StepID == nil && input.IdeaID == nil && input.TypeID == nil {
-		return nil, EditPlanBlockOutput{}, fmt.Errorf("at least one of title, priority, step_id, idea_id or type_id is required")
+	if input.Title == nil && input.Priority == nil && input.StepID == nil && input.IdeaID == nil && input.TypeID == nil && input.NotBefore == nil && input.NotAfter == nil {
+		return nil, EditPlanBlockOutput{}, fmt.Errorf("at least one of title, priority, step_id, idea_id, type_id, not_before or not_after is required")
 	}
 
 	plan, block, err := pendingBlock(ctx, db, userID, input.BlockID, now())
@@ -101,6 +106,21 @@ func EditPlanBlock(ctx context.Context, _ *mcp.CallToolRequest, input EditPlanBl
 			return nil, EditPlanBlockOutput{}, err
 		}
 		block.TypeID = input.TypeID
+	}
+	if input.NotBefore != nil {
+		if block.NotBefore, err = parseBound("not_before", *input.NotBefore); err != nil {
+			return nil, EditPlanBlockOutput{}, err
+		}
+	}
+	if input.NotAfter != nil {
+		if block.NotAfter, err = parseBound("not_after", *input.NotAfter); err != nil {
+			return nil, EditPlanBlockOutput{}, err
+		}
+	}
+	if input.TypeID != nil || input.NotBefore != nil || input.NotAfter != nil {
+		if err := checkBounds(ctx, db, userID, *block, now()); err != nil {
+			return nil, EditPlanBlockOutput{}, err
+		}
 	}
 
 	if err := db.UpdatePlanBlock(ctx, block); err != nil {
