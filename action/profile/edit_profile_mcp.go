@@ -19,7 +19,7 @@ var EditProfileMCPDefinition = mcp.Tool{
 Inputs:
 - settings: required, key → value, at least one key. Keys and ranges are listed by get_profile:
   - manifest_doc_id: id of one of the user's documents (from list_docs), 0 clears it
-  - max_active_activities, max_active_activities_per_progress_type, max_achievements: integer 1–50
+  - max_active_activities, max_active_activities_per_progress_type: integer 1–50
   - limit_exempt_activity_ids: array of ids of the user's active activities left out of the WIP limits (service activities); replaces the whole list, [] clears it
   - diary_activity_id: id of one of the user's activities the plan page's diary form logs to, 0 clears it
 

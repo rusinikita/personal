@@ -6,3 +6,5 @@ CREATE TABLE IF NOT EXISTS users (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (jsonb_typeof(settings) = 'object')
 );
+
+UPDATE users SET settings = settings - 'max_achievements' WHERE settings ? 'max_achievements';

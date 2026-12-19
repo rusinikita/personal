@@ -4,8 +4,6 @@
 
 System for tracking personal financial transactions, income, and expenses with MCP (Model Context Protocol) interface. Supports multi-currency logging with EUR conversion, hierarchical category paths, merchant tracking, bulk import from bank CSV exports, and analytical tools for spending analysis.
 
-**Budgets have moved to the cross-domain Achievements feature** (see `achievements-spec.md`) — the old `set_budget`/`get_budget_progress` MCP tools and `budgets` table are superseded by `achievements-spec.md`'s `money_spend`-type achievement, alongside a new `money_saving` type and count-based achievements (workout PRs, habit counts) that don't belong in the money subdomain. This spec keeps only what's genuinely money-specific: transactions and the read-only financial dashboard.
-
 A **read-only** web dashboard (`GET /web/money`, `GET /web/money/transactions`, `GET /web/money/calendar`, `GET /web/money/export`) sits on top of this same data for reviewing the overall financial picture — balance, income/spend trends, category weight, sync freshness, a day-by-day calendar of activity — at a glance, plus a dedicated screen for exporting a category-level spending breakdown as CSV. Adding/editing/deleting transactions stays out of scope for the dashboard; it links out to the existing `/money/import` bulk-import page instead of duplicating it. Built on the shared `action/webui` design system (see `webui-spec.md`), the same way `action/progress`'s browse view is.
 
 ## Architecture Diagrams
@@ -90,6 +88,12 @@ CREATE INDEX idx_transactions_user_date   ON transactions(user_id, transacted_at
 CREATE INDEX idx_transactions_user_cat    ON transactions(user_id, category);
 CREATE INDEX idx_transactions_user_type   ON transactions(user_id, type);
 CREATE INDEX idx_transactions_merchant    ON transactions(user_id, merchant);
+```
+
+The `budgets` table, left in the database when budgets were removed, is kept with its data under an `unused_` name in `money.sql`:
+
+```sql
+ALTER TABLE IF EXISTS budgets RENAME TO unused_budgets;
 ```
 
 ## Go Code Structure
@@ -286,7 +290,6 @@ Income minus expenses for a period in one aggregation query; transfer transactio
 
 Read-only overview built on the shared `action/webui` design system (see `webui-spec.md`):
 - Stat tiles: last sync date (`GetMoneySummary.LastSyncedAt`), current balance, total income (all time), net for last calendar month, average monthly savings, and projected balance 3 months / 6 months / 1 year out
-- A financial achievement tile grid (`money_saving`/`money_spend` types only) via `achievements.BuildAchievementTiles` + `webui.RenderAchievementTiles` (see `achievements-spec.md`), placed directly below the stat tiles — omitted entirely when the user has no money achievements
 - A balance trend combo chart (`webui.RenderComboChart`, see `webui-spec.md`) plotting actual balance 12/9/6/3 months ago through the current balance to a 3/6/9/12-month projection, as one series drawn as both a bar and an overlaid line
 - A table of top-level categories sorted by average monthly spend descending, columns: Category, Avg monthly spend, Total (all time), Current month (spend from the 1st of this calendar month to now), Prev month (spend for the whole previous calendar month) — each row links to `/web/money/transactions?category=:category`
 - A "View all transactions" link to `/web/money/transactions` (no filters — most recent first)
@@ -440,6 +443,7 @@ In `tests/money_import_test.go`:
 
 ## Changelog
 
+- **19-12-26** — achievements and budgets removed: no money achievement tiles on the dashboard (the `money_spend` achievement was the budget), budgets note dropped from Overview, `money.sql` renames the leftover `budgets` table to `unused_budgets` (Overview, Database Schema, Web UI)
 - **06-12-26** — spending export: date filter form split from the table form so a range change resets `incl`/`amt`; category rows link to the transactions list (Web UI → Spending Export, E2E Tests)
 - **18-11-26** — category rules retuned from existing transactions' final categories: one-off replay procedure, existing transactions not re-categorized (Web UI → Import Page, E2E Tests)
 - **03-10-26** — migrated to the new spec template: removed Best Practices Applied and the sequence diagrams together with every reference to them; Configuration narrowed (enum list dropped); added E2E Tests; added Changelog (Architecture Diagrams, Configuration, E2E Tests, Changelog)

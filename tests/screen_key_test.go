@@ -1,8 +1,8 @@
 package tests
 
 // Covers the screen links from docs/functions/auth-spec.md: ScreenMiddleware
-// in front of GET /web/progress, GET /web/achievements/eink and
-// GET /web/plan/eink.
+// in front of GET /web/progress, GET /web/plan/eink and
+// GET /web/plan/feed.ics.
 
 import (
 	"context"
@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"personal/action/achievements"
 	"personal/action/auth"
 	"personal/action/planning"
 	"personal/action/progress"
@@ -38,8 +37,6 @@ func (s *IntegrationTestSuite) screenRouter() *gin.Engine {
 		c.Next()
 	}
 	r.GET("/web/progress", withDB, auth.ScreenMiddleware(), progress.DashboardWebHandler)
-	r.GET("/web/achievements/eink", withDB, auth.ScreenMiddleware(), achievements.EinkDashboardWebHandler)
-	r.GET("/web/goals/eink", achievements.LegacyEinkRedirectWebHandler)
 	r.GET("/web/plan/eink", withDB, auth.ScreenMiddleware(), planning.EinkWebHandler)
 	r.GET("/web/plan/feed.ics", withDB, auth.ScreenMiddleware(), planning.FeedWebHandler)
 	return r
@@ -150,18 +147,6 @@ func (s *IntegrationTestSuite) TestScreenKey_NewKeyRevokesOld() {
 	require.NoError(s.T(), err)
 	assert.Equal(s.T(), newKey, encoded)
 	s.assertOneUserKey(ctx)
-}
-
-func (s *IntegrationTestSuite) TestScreenKey_LegacyGoalsURLKeepsKey() {
-	ctx := s.Context()
-	r := s.screenRouter()
-	key := s.screenKey(ctx)
-
-	w := serve(r, http.MethodGet, "/web/goals/eink?key="+key, nil)
-	assert.Equal(s.T(), http.StatusMovedPermanently, w.Code)
-	location := w.Header().Get("Location")
-	assert.Equal(s.T(), "/web/achievements/eink?key="+key, location)
-	assert.Equal(s.T(), http.StatusOK, serve(r, http.MethodGet, location, nil).Code)
 }
 
 // assertOneUserKey checks the user of ctx has exactly one row in user_keys.

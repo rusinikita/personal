@@ -10,7 +10,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"personal/action/achievements"
 	"personal/action/auth"
 	"personal/action/docs"
 	"personal/action/files"
@@ -94,23 +93,9 @@ func Register(router gin.IRouter, db gateways.DB, fileStorage gateways.FileStora
 	router.GET("/web/money/export", webAuth, dbMiddleware(db), money.ExportWebHandler)
 	router.GET("/web/money/export/download", webAuth, dbMiddleware(db), money.ExportDownloadWebHandler)
 
-	// Achievements dashboard — every achievement type, read-mostly plus one Refresh write
-	// route, built on the webui design system. Creating/editing achievements and
-	// logging manual progress stay MCP-only.
-	router.GET("/web/achievements", webAuth, dbMiddleware(db), achievements.DashboardWebHandler)
-	router.POST("/web/achievements/refresh", webAuth, dbMiddleware(db), achievements.RefreshWebHandler)
-
-	// Achievements e-ink dashboard — purpose-built fixed-viewport, black-and-white
-	// screenshot page for a physical always-on display, opened by a screen
-	// key like /web/progress above (see achievements.EinkDashboardWebHandler).
-	router.GET("/web/achievements/eink", dbMiddleware(db), screenAuth, achievements.EinkDashboardWebHandler)
-	// Pre-rename e-ink URL, kept because the physical display still points at
-	// it; the redirect keeps the query string, so the screen key goes along.
-	router.GET("/web/goals/eink", achievements.LegacyEinkRedirectWebHandler)
-
 	// Plan — the plan of the period: the tablet page with done / skip on the
-	// current block, and the e-ink screenshot page, opened by a screen key
-	// like /web/achievements/eink. Creating and editing plans stays MCP-only.
+	// current block, and the e-ink screenshot page, opened by a screen key.
+	// Creating and editing plans stays MCP-only.
 	router.GET("/web/plan", webAuth, dbMiddleware(db), planning.PlanWebHandler)
 	router.POST("/web/plan/blocks/:id/done", webAuth, dbMiddleware(db), planning.PlanBlockDoneWebHandler)
 	router.GET("/web/plan/blocks/:id/done", webAuth, dbMiddleware(db), planning.PlanBlockDoneLinkWebHandler)

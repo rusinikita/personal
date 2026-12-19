@@ -13,18 +13,17 @@ import (
 // it's inserted verbatim rather than re-escaped), so the page template just
 // lays sections around them declaratively.
 type designSystemPageData struct {
-	StatsHTML            template.HTML
-	TableHTML            template.HTML
-	WeightChartHTML      template.HTML
-	MoodChartHTML        template.HTML
-	SpendChartHTML       template.HTML
-	ComboChartHTML       template.HTML
-	DualAxisHTML         template.HTML
-	CalendarHTML         template.HTML
-	DetailHTML           template.HTML
-	AchievementTilesHTML template.HTML
-	MarkdownHTML         template.HTML
-	ActionBarHTML        template.HTML
+	StatsHTML       template.HTML
+	TableHTML       template.HTML
+	WeightChartHTML template.HTML
+	MoodChartHTML   template.HTML
+	SpendChartHTML  template.HTML
+	ComboChartHTML  template.HTML
+	DualAxisHTML    template.HTML
+	CalendarHTML    template.HTML
+	DetailHTML      template.HTML
+	MarkdownHTML    template.HTML
+	ActionBarHTML   template.HTML
 }
 
 const fixtureMarkdown = "### Sample document\n\n" +
@@ -188,14 +187,6 @@ func DesignSystemHandler(c *gin.Context) {
 		},
 	}
 
-	achievementTiles := AchievementTilesData{
-		Tiles: []AchievementTileData{
-			{Name: "Emergency Fund", ProgressLabel: "€2,100.00 / €5,000.00 (42%)", PercentComplete: 42, Deadline: "by Dec 31, 2026"},
-			{Name: "Food Budget", ProgressLabel: "€320.00 / €300.00 (107%)", PercentComplete: 100, OverTarget: true},
-			{Name: "Bench Press 100kg", ProgressLabel: "82.5kg / 100kg", PercentComplete: 82.5},
-		},
-	}
-
 	actionBar := ActionBarData{
 		Buttons: []ActionButton{
 			{Label: "↑", Title: "Move up", URL: "/web/design-system", Method: "POST", Fields: []ActionField{{Name: "direction", Value: "up"}}},
@@ -206,18 +197,17 @@ func DesignSystemHandler(c *gin.Context) {
 	}
 
 	content := execToHTML("pages/design_system", designSystemPageData{
-		StatsHTML:            RenderStatTiles(stats),
-		TableHTML:            RenderTable(table),
-		WeightChartHTML:      RenderLineChart(weightChart),
-		MoodChartHTML:        RenderLineChart(moodChart),
-		SpendChartHTML:       RenderBarChart(spendChart),
-		ComboChartHTML:       RenderComboChart(balanceTrendChart),
-		DualAxisHTML:         RenderDualAxisChart(weightRepsChart),
-		CalendarHTML:         RenderCalendar(calendar),
-		DetailHTML:           RenderDetailView(detail),
-		AchievementTilesHTML: RenderAchievementTiles(achievementTiles),
-		MarkdownHTML:         RenderMarkdown(fixtureMarkdown, true),
-		ActionBarHTML:        RenderActionBar(actionBar),
+		StatsHTML:       RenderStatTiles(stats),
+		TableHTML:       RenderTable(table),
+		WeightChartHTML: RenderLineChart(weightChart),
+		MoodChartHTML:   RenderLineChart(moodChart),
+		SpendChartHTML:  RenderBarChart(spendChart),
+		ComboChartHTML:  RenderComboChart(balanceTrendChart),
+		DualAxisHTML:    RenderDualAxisChart(weightRepsChart),
+		CalendarHTML:    RenderCalendar(calendar),
+		DetailHTML:      RenderDetailView(detail),
+		MarkdownHTML:    RenderMarkdown(fixtureMarkdown, true),
+		ActionBarHTML:   RenderActionBar(actionBar),
 	})
 
 	c.Header("Content-Type", "text/html; charset=utf-8")

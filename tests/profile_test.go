@@ -59,14 +59,14 @@ func (s *IntegrationTestSuite) TestGetProfile() {
 	s.Run("changed setting shows its value, manifest shows the document title", func() {
 		docID := s.createDoc(ctx, "My manifest")
 		_, _, err := profile.EditProfile(ctx, nil, profile.EditProfileInput{Settings: map[string]any{
-			"max_achievements": 4,
-			"manifest_doc_id":  docID,
+			"max_active_activities_per_progress_type": 4,
+			"manifest_doc_id":                         docID,
 		}})
 		s.Require().NoError(err)
 
 		_, out, err := profile.GetProfile(ctx, nil, profile.GetProfileInput{})
 		s.Require().NoError(err)
-		s.Equal(int64(4), settingByKey(s.T(), out.Profile, "max_achievements").Value)
+		s.Equal(int64(4), settingByKey(s.T(), out.Profile, "max_active_activities_per_progress_type").Value)
 		manifest := settingByKey(s.T(), out.Profile, "manifest_doc_id")
 		s.Equal(docID, manifest.Value)
 		s.Equal("My manifest", manifest.DocTitle)
@@ -145,16 +145,16 @@ func (s *IntegrationTestSuite) TestEditProfile() {
 	}{
 		{"empty settings", map[string]any{}, "settings is required"},
 		{"unknown key", map[string]any{"max_ideas": 3}, "unknown setting"},
-		{"value below min", map[string]any{"max_achievements": 0}, "between 1 and 50"},
-		{"value above max", map[string]any{"max_achievements": 51}, "between 1 and 50"},
+		{"value below min", map[string]any{"max_active_activities_per_progress_type": 0}, "between 1 and 50"},
+		{"value above max", map[string]any{"max_active_activities_per_progress_type": 51}, "between 1 and 50"},
 		{"other user's document", map[string]any{"manifest_doc_id": foreignDoc}, "not found"},
 		{"non-existent document", map[string]any{"manifest_doc_id": foreignDoc + 1000}, "not found"},
 		{"paused activity", map[string]any{"limit_exempt_activity_ids": []int64{pausedID}}, "is not active"},
 		{"other user's activity", map[string]any{"limit_exempt_activity_ids": []int64{foreignActivity}}, "not found"},
 		{"non-existent activity", map[string]any{"limit_exempt_activity_ids": []int64{foreignActivity + 1000}}, "not found"},
 		{"number instead of array", map[string]any{"limit_exempt_activity_ids": activeA}, "must be an array"},
-		{"array instead of number", map[string]any{"max_achievements": []int64{3}}, "must be an integer"},
-		{"one invalid key among valid ones", map[string]any{"max_achievements": 2, "max_active_activities": 99}, "between 1 and 50"},
+		{"array instead of number", map[string]any{"max_active_activities_per_progress_type": []int64{3}}, "must be an integer"},
+		{"one invalid key among valid ones", map[string]any{"max_active_activities_per_progress_type": 2, "max_active_activities": 99}, "between 1 and 50"},
 	}
 	for _, tt := range failures {
 		s.Run(tt.name, func() {

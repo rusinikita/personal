@@ -9,19 +9,13 @@ import (
 	"html/template"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
-	"personal/action/achievements"
 	"personal/action/webui"
 	"personal/domain"
 	"personal/gateways"
 )
-
-// workoutAchievementTypes is which achievement_types the Workouts embedded tile grid
-// shows (see docs/functions/achievements-spec.md).
-var workoutAchievementTypes = []domain.AchievementType{domain.AchievementTypeExerciseMaxWeight, domain.AchievementTypeExerciseRepsAtWeight, domain.AchievementTypeExerciseTotalVolume}
 
 // exerciseHistoryWorkoutsLimit is how many newest workouts containing the
 // exercise the drill-down loads sets from, for its chart and history table.
@@ -66,12 +60,6 @@ func PersonalRecordsWebHandler(c *gin.Context) {
 	}
 	userID := webui.CurrentUserID(c)
 
-	achievementTiles, err := achievements.BuildAchievementTiles(ctx, db, userID, time.Now().UTC(), workoutAchievementTypes, nil)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "Failed to load achievements: %v", err)
-		return
-	}
-
 	records, err := db.ListPersonalRecords(ctx, userID)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "Failed to load personal records: %v", err)
@@ -107,7 +95,7 @@ func PersonalRecordsWebHandler(c *gin.Context) {
 		Rows: rows,
 	}
 
-	content := workoutsCrossLinks + webui.RenderAchievementTiles(webui.AchievementTilesData{Tiles: achievementTiles}) + webui.RenderTable(table)
+	content := workoutsCrossLinks + webui.RenderTable(table)
 
 	c.Header("Content-Type", "text/html; charset=utf-8")
 	c.Status(http.StatusOK)

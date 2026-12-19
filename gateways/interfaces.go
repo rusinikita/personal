@@ -87,7 +87,7 @@ type DB interface {
 	CountActivities(ctx context.Context, filter domain.ActivityFilter) (int, error)
 	GetActivity(ctx context.Context, activityID int64, userID int64) (*domain.Activity, error)
 	UpdateActivity(ctx context.Context, activity *domain.Activity) error      // also writes progress_type, status, deferred_until
-	DeleteActivity(ctx context.Context, activityID int64, userID int64) error // hard delete; blocked if an achievement still references the activity
+	DeleteActivity(ctx context.Context, activityID int64, userID int64) error // hard delete; progress points cascade
 	CreateProgress(ctx context.Context, progress *domain.ActivityPoint) (int64, error)
 	GetProgress(ctx context.Context, progressID int64, userID int64) (*domain.ActivityPoint, error)
 	ListProgress(ctx context.Context, filter domain.ProgressFilter) ([]domain.ActivityPoint, error)
@@ -185,30 +185,6 @@ type DB interface {
 	CountVocabularyReviews(ctx context.Context, filter domain.VocabularyReviewFilter) (int, error)            // ignores Limit and Offset
 	RecordVocabularyReviews(ctx context.Context, userID int64, results []domain.VocabularyReviewResult) error // one transaction; pending only
 	DeleteVocabularyReviews(ctx context.Context, userID int64, reviewIDs []int64) error                       // one transaction; pending only
-
-	// Achievements tracking methods (see docs/functions/achievements-spec.md)
-
-	// CreateAchievement and UpdateAchievement are the only two write methods on the whole
-	// repository for achievements — every write to an existing achievement, no matter the
-	// caller (update_achievement, refresh_achievements, log_achievement_progress), goes through
-	// UpdateAchievement's generic partial update (see achievements-spec.md Best Practices).
-	CreateAchievement(ctx context.Context, g *domain.Achievement) (int64, error)
-	UpdateAchievement(ctx context.Context, userID int64, update domain.AchievementUpdate) error
-
-	GetAchievement(ctx context.Context, achievementID int64, userID int64) (*domain.Achievement, error)
-	ListAchievements(ctx context.Context, filter domain.AchievementFilter) ([]domain.Achievement, error)
-
-	// GetCategorySpend sums transactions.amount_eur where category starts
-	// with the given prefix, within [from, to] — powers money_spend achievements.
-	// Same query the old Budget/BudgetProgress used, now achievement-scoped.
-	GetCategorySpend(ctx context.Context, userID int64, category string, from, to time.Time) (float64, error)
-
-	// GetExerciseVolume sums sets.weight_kg * sets.reps for an exercise
-	// since a given time — powers exercise_total_volume achievements.
-	GetExerciseVolume(ctx context.Context, userID int64, exerciseID int64, since time.Time) (float64, error)
-	// GetMaxRepsAtWeight returns the most reps in one set of an exercise at
-	// weight_kg >= minWeightKg, all time — powers exercise_reps_at_weight achievements.
-	GetMaxRepsAtWeight(ctx context.Context, userID int64, exerciseID int64, minWeightKg float64) (int64, error)
 
 	// OAuth authorization server state (see docs/functions/auth-spec.md)
 

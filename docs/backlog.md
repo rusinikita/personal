@@ -4,16 +4,6 @@ List of ideas for future work. Each idea must be turned into a feature document 
 
 Each item is headed by the date it was added (DD-MM-YY), not a sequence number — that way removing a done item never forces renumbering the rest. When one item depends on another, reference it by date + title. Items are listed in rough priority order (top = next), not by date.
 
-## 06-12-26 — Achievements: rework into a profile tab of earned achievements
-
-Remove the current achievements feature from MCP and the web (progress tracking per type, `/web/achievements`, the e-ink page, the tiles embedded in Money, Progress and Workouts) and replace it with a tab on the profile page that lists achievements already earned. The agent creates them at the retro, as a record of what was achieved, not a target with computed progress.
-
-**Why:** achievements as targets with computed progress duplicate what activities, steps and plans already track, and they aren't used in the current process. What the retro needs is a place to write down what was actually achieved and see it later.
-
-**Open question:** decide in the feature doc what an earned achievement holds (title, description, date, link to an activity or a value), whether existing achievement rows are migrated or dropped, and what replaces the achievements e-ink page (related to 01-11-26 — New glanceable dashboard for e-ink displays and a desk tablet).
-
-**Depends on:** `docs/functions/achievements-spec.md` (implemented), `docs/functions/profile-spec.md` (implemented)
-
 ## 02-11-26 — Learning: pronunciation audio for words
 
 A play button next to a word on the flashcard / review page, the vocabulary list and the word page, so the user hears how the term is pronounced (mainly Greek; terms of a plan without a language, like Kubernetes, have no audio).
@@ -108,7 +98,7 @@ Come up with a new visualization for the e-ink displays and for a tablet hanging
 - Decide what is worth showing: choose across subdomains rather than mirroring one list per page.
 - Design it for both devices: e-ink (black and white, slow refresh, fixed viewport) and the tablet (color, can rotate content).
 - Add a gamified layer that makes following through on plans visible and rewarding.
-- Replaces the current `/web/progress` and `/web/achievements/eink` screens if the new concept covers them.
+- Replaces the current `/web/progress` screen if the new concept covers it.
 
 **Why:** The goal is to not forget, not give up, and actually do what was planned, with the execution gamified. The e-ink displays were built for this same goal, but the concept of the system has changed a lot since then, so they no longer seem useful and the user has stopped looking at them.
 

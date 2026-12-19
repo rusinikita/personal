@@ -538,44 +538,6 @@ func (s *IntegrationTestSuite) TestDeleteActivity_NotFound() {
 	assert.Contains(s.T(), err.Error(), "activity not found")
 }
 
-func (s *IntegrationTestSuite) TestDeleteActivity_BlockedByAchievementReference() {
-	ctx := s.Context()
-	db := s.Repo()
-	userID := s.UserID()
-
-	activity := &domain.Activity{
-		UserID:        userID,
-		Name:          "Meditation",
-		ProgressType:  domain.ProgressTypeHabitProgress,
-		FrequencyDays: 1,
-		StartedAt:     time.Now().AddDate(0, 0, -14),
-	}
-	activityID, err := db.CreateActivity(ctx, activity)
-	require.NoError(s.T(), err)
-
-	unit := "check-ins"
-	_, err = db.CreateAchievement(ctx, &domain.Achievement{
-		UserID:          userID,
-		Name:            "Meditate 30 Times",
-		AchievementType: domain.AchievementTypeActivityOccurrenceCount,
-		ActivityID:      &activityID,
-		TargetValue:     30,
-		CurrentValue:    0,
-		Unit:            &unit,
-		StartsAt:        time.Now().AddDate(0, 0, -14),
-	})
-	require.NoError(s.T(), err)
-
-	_, _, err = progress.DeleteActivity(ctx, nil, progress.DeleteActivityInput{ActivityID: activityID})
-	require.Error(s.T(), err)
-	assert.Contains(s.T(), err.Error(), "achievement still references it")
-
-	// Verify the activity is still there.
-	stillThere, err := db.GetActivity(ctx, activityID, userID)
-	require.NoError(s.T(), err)
-	require.NotNil(s.T(), stillThere)
-}
-
 func (s *IntegrationTestSuite) TestCreateActivity_Success() {
 	ctx := s.Context()
 
@@ -1548,3 +1510,5 @@ func (s *IntegrationTestSuite) TestEditActivity_Limits() {
 		s.Equal(domain.ActivityStatusActive, status(habitA))
 	})
 }
+
+func strPtr(s string) *string { return &s }

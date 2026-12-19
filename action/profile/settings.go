@@ -38,7 +38,6 @@ var Settings = []Setting{
 	{Key: "manifest_doc_id", Kind: SettingDoc, Description: "Document that holds the user's manifest (0 = none)"},
 	{Key: "max_active_activities", Kind: SettingInt, Description: "Max active activities in total", Default: 6, Min: 1, Max: 50},
 	{Key: "max_active_activities_per_progress_type", Kind: SettingInt, Description: "Max active activities per progress_type", Default: 3, Min: 1, Max: 50},
-	{Key: "max_achievements", Kind: SettingInt, Description: "Max achievements", Default: 6, Min: 1, Max: 50},
 	{Key: "limit_exempt_activity_ids", Kind: SettingActivities, Description: "Active activities outside the WIP limits"},
 	{Key: "diary_activity_id", Kind: SettingOneActivity, Description: "Activity the plan page's diary form logs to (0 = no diary form)"},
 }

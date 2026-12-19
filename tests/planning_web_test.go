@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"personal/action/achievements"
 	"personal/action/auth"
 	"personal/action/planning"
 	"personal/domain"
@@ -170,7 +169,6 @@ func (s *IntegrationTestSuite) TestPlanWeb() {
 	r := s.planRouter(ctx)
 	greek := s.planActivity(ctx, "Греческий")
 	talk := s.planActivity(ctx, "Доклад")
-	gym := s.planActivity(ctx, "Зал")
 	idea := s.spikeIdea(ctx, "Учить турецкий?\nподробности")
 	spike := planBlock(talk, "Спайк", "important")
 	spike.IdeaID = &idea
@@ -193,15 +191,6 @@ func (s *IntegrationTestSuite) TestPlanWeb() {
 	)
 	untyped := &domain.PlanBlock{UserID: gateways.UserIDFromContext(ctx), PlanID: plan.ID, Position: 7, ActivityID: greek, Title: "Старый блок", Priority: domain.PlanBlockPriorityOptional}
 	_, err := s.Repo().CreatePlanBlock(ctx, untyped)
-	require.NoError(s.T(), err)
-
-	_, _, err = achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{
-		Name: "Греческий 30 раз", AchievementType: "activity_occurrence_count", TargetValue: 30, ActivityID: &greek,
-	})
-	require.NoError(s.T(), err)
-	_, _, err = achievements.CreateAchievement(ctx, nil, achievements.CreateAchievementInput{
-		Name: "Зал 50 раз", AchievementType: "activity_occurrence_count", TargetValue: 50, ActivityID: &gym,
-	})
 	require.NoError(s.T(), err)
 
 	s.Run("shows the focus, the current block with its actions, the queue and done blocks", func() {
@@ -267,12 +256,6 @@ func (s *IntegrationTestSuite) TestPlanWeb() {
 		}
 		other := s.planRouter(s.otherUserContext(ctx))
 		assert.NotContains(s.T(), serve(other, http.MethodGet, fmt.Sprintf("/web/plan?done=%d", doneID), nil).Body.String(), "✓ Выполнено")
-	})
-
-	s.Run("achievement tiles only for the plan's activities", func() {
-		html := serve(r, http.MethodGet, "/web/plan", nil).Body.String()
-		assert.Contains(s.T(), html, "Греческий 30 раз")
-		assert.NotContains(s.T(), html, "Зал 50 раз")
 	})
 
 	s.Run("the idea form posts to /web/ideas, no diary form without diary_activity_id", func() {

@@ -25,3 +25,5 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS idempotency_key TEXT;
 CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, transacted_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_user_account_idempotency_key ON transactions(user_id, account, idempotency_key) WHERE idempotency_key IS NOT NULL;
 
+
+ALTER TABLE IF EXISTS budgets RENAME TO unused_budgets;

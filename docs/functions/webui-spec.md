@@ -2,11 +2,11 @@
 
 ## Overview
 
-Shared visual language and reusable Go `html/template` building blocks for the *new* `/web/*` dashboard pages (Money, Progress browse view, Workouts, Achievements) plus `/money/import`. Provides one page shell (header/nav/footer), a data table component, summary/stat tiles, a line chart, a bar chart, a combo chart, a dual-axis line chart, a month-grid calendar, a drill-down/detail layout, an achievement-progress tile grid, a compact action bar, and a markdown renderer with Mermaid diagrams, all themed consistently (light + dark) from a single place.
+Shared visual language and reusable Go `html/template` building blocks for the *new* `/web/*` dashboard pages (Money, Progress browse view, Workouts) plus `/money/import`. Provides one page shell (header/nav/footer), a data table component, summary/stat tiles, a line chart, a bar chart, a combo chart, a dual-axis line chart, a month-grid calendar, a drill-down/detail layout, a compact action bar, and a markdown renderer with Mermaid diagrams, all themed consistently (light + dark) from a single place.
 
 Built on **Pico CSS** (classless CSS framework, a pinned copy embedded into the binary and served by the app from `/web/static/`) for base typography/layout/forms, plus a small hand-written CSS layer on top for the pieces Pico doesn't cover (nav active state, stat tile emphasis, chart container). Charts are rendered with **Chart.js** (also CDN), fed by server-rendered JSON data — no hand-rolled SVG/canvas math to maintain. Diagrams in markdown are drawn by **Mermaid** (also CDN), loaded only on pages that contain one; each diagram can be zoomed and dragged with **svg-pan-zoom** (also CDN, same condition).
 
-This is a **presentation-only, infrastructure layer**: it owns no database tables and no MCP tools. It exposes exactly one HTTP route of its own — a **demo/style-guide page** (`GET /web/design-system`) showing every component with sample data, so the design language can be reviewed and iterated on before any of the real dashboards (Money, Progress browse, Workouts, Achievements) exist. All other pages are built by other actions' HTTP handlers (`action/money`, `action/progress`, `action/workout`, `action/achievements`), which import this package and call it to render their pages.
+This is a **presentation-only, infrastructure layer**: it owns no database tables and no MCP tools. It exposes exactly one HTTP route of its own — a **demo/style-guide page** (`GET /web/design-system`) showing every component with sample data, so the design language can be reviewed and iterated on before any of the real dashboards (Money, Progress browse, Workouts) exist. All other pages are built by other actions' HTTP handlers (`action/money`, `action/progress`, `action/workout`), which import this package and call it to render their pages.
 
 **Installable app (PWA):** the pages built on the shell can be installed on a phone's home screen and open in their own window (`display: standalone`). The shell links a web app manifest and registers a service worker. The service worker is the one exception to "no client-side JS" besides the chart and diagram scripts. It does two things only. It keeps a few static files in its cache: the offline page, Pico CSS and the icons. And when a page can't be loaded because there is no network, it shows the offline page. It never caches pages with user data and doesn't intercept POST requests, so nothing can be written without a network. The static files, the manifest, the service worker and the offline page are public (no `WebMiddleware`), because they hold no user data. The installed app opens on the plan screen `GET /web/plan` (`planning-spec.md`), so the PWA ships after that page or together with it.
 
@@ -47,7 +47,6 @@ graph TB
         Combo[Combo chart component<br/>bar+line mixed dataset, Chart.js init script]
         Dual[Dual-axis line chart component<br/>two series, left + right Y axis, Chart.js init script]
         Detail[Drill-down/detail layout]
-        Tile[Achievement tile grid component<br/>Pico native progress bar, no Chart.js]
         Markdown[Markdown renderer<br/>blackfriday, mermaid code blocks as diagram blocks]
     end
 
@@ -56,7 +55,6 @@ graph TB
         ProgressH[action/progress handlers<br/>NEW browse view only]
         WorkoutH[action/workout handlers]
         ImportH[action/money import_web.go]
-        AchievementsH[action/achievements handlers<br/>+ BuildAchievementTiles helper, called by<br/>MoneyH/ProgressH/WorkoutH for their own embedded tiles]
         DocsH[action/docs handlers]
         LearningH[action/learning handlers]
     end
@@ -66,7 +64,6 @@ graph TB
     Browser --> ProgressH
     Browser --> WorkoutH
     Browser --> ImportH
-    Browser -->|GET /web/achievements| AchievementsH
     Browser -->|manifest + Pico CSS links in shell head,<br/>registers the service worker| PWA
     Browser --> SW
     SW -->|on install: offline page, Pico, icons| PWA
@@ -81,12 +78,8 @@ graph TB
     ProgressH -->|builds LineChartData| Shell
     WorkoutH -->|builds DualAxisChartData| Shell
     ImportH --> Shell
-    AchievementsH -->|builds AchievementTilesData, calls webui.RenderAchievementTiles| Shell
     DocsH -->|calls webui.RenderMarkdownWithHeadings per chunk, safe mode| Markdown
     LearningH -->|builds Table/StatTile data, calls webui.Render*| Shell
-    MoneyH -.->|"achievements.BuildAchievementTiles types=money_saving/money_spend"| AchievementsH
-    ProgressH -.->|"achievements.BuildAchievementTiles types=activity_*"| AchievementsH
-    WorkoutH -.->|"achievements.BuildAchievementTiles types=exercise_*"| AchievementsH
 
     Shell --> Table
     Shell --> Stat
@@ -95,7 +88,6 @@ graph TB
     Shell --> Combo
     Shell --> Dual
     Shell --> Detail
-    Shell --> Tile
 
     style Browser fill:#e1f5ff
     style Shell fill:#ffe1e1
@@ -126,12 +118,12 @@ type NavItem struct {
 
 // action/webui/nav.go
 // NavSection identifies which nav item is active: NavMoney, NavProgress, NavPlan,
-// NavWorkouts, NavAchievements, NavIdeas, NavDocs, NavLearning. No NavDesignSystem:
+// NavWorkouts, NavIdeas, NavDocs, NavLearning. No NavDesignSystem:
 // the design-system page is not in the nav and passes no active section.
 type NavSection string
 
 // BuildNav returns the section items in nav order (Plan, Workouts, Progress,
-// Achievements, Money, Ideas, Docs, Learning), active one marked.
+// Money, Ideas, Docs, Learning), active one marked.
 // Design System is not in the nav at all, it is reached only by its direct link.
 func BuildNav(active NavSection) []NavItem
 
@@ -288,27 +280,6 @@ type CalendarData struct {
     Weeks    [][]CalendarDay // each inner slice has exactly 7 CalendarDay entries
 }
 
-// AchievementTileData is one achievement rendered as a card with a progress bar (see achievements-spec.md).
-type AchievementTileData struct {
-    Name            string
-    ProgressLabel   string  // e.g. "€420 / €1,000 (42%)", "82kg / 100kg", "14 / 30 day streak"
-    PercentComplete float64 // 0-100, clamped for the bar width (ProgressLabel still shows the real, unclamped numbers)
-    Deadline        string  // formatted, e.g. "by Dec 31, 2026" — empty hides the deadline line (no deadline set)
-    OverTarget      bool    // current exceeds target — tile renders with a warning tint. Only meaningful for achievement
-                             // types where exceeding is bad (e.g. money_spend over budget); left false otherwise
-    LinkURL         string  // drill-down link to the underlying category/exercise/activity page, empty = not clickable
-                             // (same "empty = not clickable" convention as TableRow.LinkURL/CalendarDay.LinkURL);
-                             // derived per achievement_type by action/achievements' toAchievementTileData, see achievements-spec.md
-}
-
-// AchievementTilesData is a grid of achievement tiles — either every active achievement (the
-// dedicated /web/achievements page) or a subset pre-filtered to one domain's achievement
-// types (embedded in the Money/Progress-browse/Workouts pages).
-type AchievementTilesData struct {
-    Tiles        []AchievementTileData
-    EmptyMessage string // shown instead of the grid when Tiles is empty; empty string means render nothing (see achievements-spec.md's embedded-vs-dedicated empty-state convention)
-}
-
 // ActionField is one hidden input of a POST action button.
 type ActionField struct {
     Name  string
@@ -360,7 +331,6 @@ action/webui/templates/
     dual_axis_chart.html           {{define "components/dual_axis_chart"}} — two series, left + right Y axis, legend on
     calendar.html                  {{define "components/calendar"}}
     detail_view.html               {{define "components/detail_view"}}
-    achievement_tiles.html                 {{define "components/achievement_tiles"}}  — one <article> card per AchievementTileData, wrapped in a responsive grid
     action_bar.html                {{define "components/action_bar"}}  — row of compact link / POST-form buttons
   pages/
     design_system.html             {{define "pages/design_system"}}   — demo page's own composition
@@ -400,7 +370,6 @@ The one real route this package owns. Renders a single page built entirely from 
 - A dual-axis line chart with sample data (previewing Workouts' weight + reps per set, including one point with no weight → gap in the weight line)
 - A month-grid calendar with real, correctly-computed leading/trailing days and a few sample linked/unlinked days (previewing the Money transaction calendar use)
 - A drill-down/detail view section (stat tiles + table, as a linked sub-page)
-- An achievement tile grid with a few sample tiles (mixed progress percentages, one with a deadline, one `OverTarget`) previewing both the dedicated Achievements page and an embedded subset use
 - A markdown sample with a heading, a regular code block and a `mermaid` code block (previewing diagrams and their zoom controls in Docs)
 - An action bar under a sample card, mixing link buttons and POST-form buttons (previewing the per-chunk buttons of Docs); its POST buttons point at the design-system page itself and change nothing (`POST /web/design-system` only redirects `303` back to the page)
 
@@ -439,7 +408,7 @@ Executes the shared shell template (head/nav/footer + design tokens, light/dark 
 - **Narrow (< 1024px):** page title on the left; on the right a single `<details class="dropdown">` with the summary «Menu» that lists the section links, then a divider, then Profile and Logout. Without a logged-in user (`UserName` empty) there is no user menu on a wide screen and no divider, Profile or Logout in «Menu».
 - Design System is in neither layout: it is a developer page, reached only by its direct link `/web/design-system`. The title is cut with an ellipsis if it is too long, so the menu always stays on screen.
 - In both layouts the active section has `aria-current="page"`, highlighted as before; on a narrow screen it is highlighted inside the dropdown.
-- Order puts the daily pages first: Plan, Workouts, Progress, Achievements, Money, Ideas, Docs, Learning.
+- Order puts the daily pages first: Plan, Workouts, Progress, Money, Ideas, Docs, Learning.
 
 The shell's `<head>` links the self-hosted Pico CSS (`/web/static/pico-2.1.1.min.css`) and the manifest (`<link rel="manifest" href="/manifest.webmanifest">`), sets `theme-color` (one `<meta>` per color scheme, by `media="(prefers-color-scheme: …)"`), the `apple-touch-icon` link and `apple-mobile-web-app-capable`, and registers the service worker with an inline script (`navigator.serviceWorker.register("/sw.js")`, only when the browser supports it).
 
@@ -476,9 +445,6 @@ Renders a Pico card (`<article>`) with a `<header>` holding the month title, and
 
 ### `webui.RenderDetailView(data DetailViewData) template.HTML`
 Renders the drill-down/detail layout: back link, title, optional description paragraph, optional stat tiles, then an optional table. `Description` renders (as pre-escaped `template.HTML`, so callers can pass through markdown-rendered content) only when non-empty — used by the Progress activity drill-down (`progress-spec.md`) to show `Activity.Description`. When `data.Table.Columns` is empty, the table section is skipped entirely (mirrors the existing "skip stat tiles when `Stats` is empty" behavior) — used by the Workouts exercise drill-down (`workout-spec.md`), which has stat tiles and a chart but no table.
-
-### `webui.RenderAchievementTiles(data AchievementTilesData) template.HTML`
-Renders `data.Tiles` as a responsive card grid (`<article class="webui-achievement-tile">` per tile, CSS grid wrapper — same "no fixed viewport sizing" responsiveness as every other component), each card showing the achievement name, a Pico native `<progress value="{{.PercentComplete}}" max="100">` bar, the `ProgressLabel` text below it, and the `Deadline` line when set. When `LinkURL` is set, the achievement name is rendered as `<a href="{{.LinkURL}}">{{.Name}}</a>` instead of plain text — the same "link the primary identifier, not the whole card" convention `RenderTable` uses for a row's first cell — otherwise it's plain text (some achievement types have no drill-down target, see `achievements-spec.md`). A tile with `OverTarget` true gets a warning-tint class (`webui-achievement-tile--over`), styled from the same `:root` design tokens as the rest of the custom CSS layer. When `data.Tiles` is empty, renders `data.EmptyMessage` if set, or nothing at all if it's also empty — the dedicated `/web/achievements` page always sets a message ("No active achievements yet"), while Money/Progress-browse/Workouts leave it unset so an embedded section with no achievements of that domain's types simply doesn't appear (see `achievements-spec.md`).
 
 ### `webui.RenderActionBar(data ActionBarData) template.HTML`
 Renders `data.Buttons` as one row (`<div class="webui-actions">`, flex with a small gap, wraps on narrow screens). A link button is `<a role="button" class="outline secondary webui-action">`; a POST button is a `<form method="POST">` with its hidden `Fields` and a `<button type="submit" class="outline secondary webui-action">`. Both carry `title` and `aria-label` from `Title`. `.webui-action` (in `layout.html`) makes the two identical and compact: reduced padding and font size, width by content instead of Pico's full-width form button, no bottom margin. No client-side JS. Empty `Buttons` renders nothing.
@@ -532,6 +498,7 @@ The service worker's behaviour in the browser (offline page with the network off
 
 ## Changelog
 
+- **19-12-26** — achievements removed: achievement tile grid component (`AchievementTileData`, `RenderAchievementTiles`, `achievement_tiles.html`), its design-system sample and the «Achievements» nav item (Overview, Architecture Diagrams, Go Code Structure, HTTP Handlers)
 - **29-11-26** — header navigation fits a phone: one «Menu» dropdown below 1024px, sections reordered with Plan first, Design System removed from the nav (direct link only), `/` redirects to `/web/plan` (Go Code Structure, HTTP Handlers, E2E Tests); installable PWA: manifest, service worker with an offline page, icons; Pico CSS is self-hosted from `/web/static/` instead of the CDN; the app opens on the plan screen `/web/plan` (Overview, C4 Context Diagram, Template File Layout, HTTP Handlers, Configuration, E2E Tests)
 
 - **21-11-26** — user menu gets a "Profile" link to `/web/profile` (HTTP Handlers, E2E Tests)

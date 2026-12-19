@@ -64,7 +64,7 @@ Rejected (spike 06-12-26): Google Tasks (the API drops the time of day, not in m
 
 Interfaces:
 - **MCP**: create a plan with its blocks at the ritual, read (with the computed slots), list, edit (focus, end, order of pending blocks), add / edit / remove pending blocks, mark a block done, delete a plan; list, create, edit and delete block types.
-- **Web**: `GET /web/plan/eink` (focus, current block, next blocks with their time, vital and important blocks left); the tablet page `GET /web/plan` (done banner, current block with done / done with a comment, the pending blocks by time with «↑» on active types, achievements of planned activities, diary and idea forms); the done link and the «done with a note» page opened from a calendar event; the block types page `GET /web/plan/types`, linked from the profile page.
+- **Web**: `GET /web/plan/eink` (focus, current block, next blocks with their time, vital and important blocks left); the tablet page `GET /web/plan` (done banner, current block with done / done with a comment, the pending blocks by time with «↑» on active types, diary and idea forms); the done link and the «done with a note» page opened from a calendar event; the block types page `GET /web/plan/types`, linked from the profile page.
 - **Calendar**: the `.ics` feed `GET /web/plan/feed.ics`.
 
 ## Architecture Diagrams
@@ -153,7 +153,6 @@ graph TB
     DB[(PostgreSQL: plans, plan_blocks, plan_block_types)]
     Progress[(activities / steps / activity_progress)]
     Ideas[(ideas)]
-    Ach[(achievements)]
 
     User -->|ritual: focus, blocks; block types| Agent
     Agent --> MCP
@@ -173,7 +172,6 @@ graph TB
     Repo --> DB
     Repo -->|block targets, points on done| Progress
     Repo -->|spike targets, append outcome, new idea| Ideas
-    Repo -->|achievements of planned activities| Ach
 ```
 
 ## Database Schema
@@ -428,7 +426,7 @@ The plan pages and the feed show the plan `get_plan` returns by default: the ope
 ### GET /web/plan/eink
 **Auth**: screen key (`?key=`, `ScreenMiddleware` in `auth-spec.md`), `401` without it.
 
-Fixed-viewport, black-and-white, monospace screenshot page for the e-ink display, with its own inline CSS like `/web/achievements/eink`. From top to bottom:
+Fixed-viewport, black-and-white, monospace screenshot page for the e-ink display, with its own inline CSS. From top to bottom:
 - the focus, large, and the end date («до вс 06.12»);
 - the current block, largest on the page: title, activity name (· step name), priority, its type and slot («Тип: work · пн 07.12, 17:00–18:00»);
 - the next 3 pending blocks by slot, one line each: slot, title and priority, and a «Конец плана {day}, {time}» line before the first one past the plan's end;
@@ -444,8 +442,7 @@ Tablet page, behind `WebMiddleware`, nav item «Plan». Built for half of a tabl
    - «Выполнено»: one-tap form posting to `POST /web/plan/blocks/{id}/done` with no fields (+1, note = title);
    - «С комментарием»: a `<details>` with a comment textarea and a value select (-2..2, +1 selected), posting to the same route.
 4. The other pending blocks by slot: slot, title, activity name, type and priority each. Above them «Сейчас: {type} {start}–{end}, …» names the active types with an open window, or «Дальше: {type} {day} {start}–{end}» the one whose window opens next, whose type cells are highlighted (`<mark>`); their pending blocks without bounds, except the first one of each type, get a small «↑» (posting to `POST /web/plan/blocks/{id}/raise`) that makes the block the first of its type. No active type → no line and no arrows; the default type is never named in the line. Before the first block past the plan's end, a row «Конец плана {day}, {time}» (e.g. «Конец плана сб 12.12, 19:00»); the blocks after it keep their arrows. No «Без времени» section: every pending block has a slot; missed blocks come first, at their past slots, with «прошёл». Then the done blocks with their done date.
-5. Achievements: tiles of active achievements on the plan's activities (`BuildAchievementTiles` with the plan's activity ids); no section when there are none.
-6. Two quick forms, one textarea each, posting to existing routes with a hidden `return_to=/web/plan`:
+5. Two quick forms, one textarea each, posting to existing routes with a hidden `return_to=/web/plan`:
    - «Дневник»: `note` and a hidden `value=1` to `POST /web/progress/browse/{diary_activity_id}/points` (profile setting `diary_activity_id`; the form is hidden at 0);
    - «Идея»: `body` to `POST /web/ideas`.
 
@@ -480,8 +477,6 @@ Block types page, behind `WebMiddleware`, linked from the plan page and the prof
 Create, save and delete a type through the same validation and writes as `create_plan_block_type`, `edit_plan_block_type` (the form sends every field; an empty limit clears it) and `delete_plan_block_type`, then `303` to `GET /web/plan/types`. A validation error re-renders the page with an inline error next to that form, nothing written. 404 for a missing or another user's type.
 
 ### Changes in other subdomains
-- `AchievementFilter` (`achievements-spec.md`): new optional `ActivityIDs []int64`, only achievements on those activities (and on steps of them).
-- `BuildAchievementTiles` gets an `activityIDs []int64` parameter passed into the filter; existing callers pass `nil`.
 - `webui` nav: new `NavPlan` item «Plan».
 - `POST /web/ideas` (`ideas-spec.md`) and `POST /web/progress/browse/{id}/points` (`progress-spec.md`): optional form field `return_to`; on success they redirect there instead of their own page. Only a path starting with `/web/` is accepted, anything else is ignored. Errors re-render their own pages as today.
 - Profile (`profile-spec.md`): new setting kind `activity` (id of one of the user's own activities, 0 = none) and setting `diary_activity_id` of that kind, default 0; the user sets it to 67 «Дневник и заметки». At 0 the tablet's diary form is hidden.
@@ -569,7 +564,6 @@ Create, save and delete a type through the same validation and writes as `create
   - «↑» on pending blocks of every active type except the first of each; none on inactive types; the default type gets arrows too but is left out of «Сейчас: …», which names the other active types
   - `?done={id}` of a done block → the banner with its title, value and note; `&earlier=1` → «уже было выполнено» with the time; a pending, unknown or another user's id → no banner
   - an expired plan shows the banner and no block buttons
-  - achievement tiles only for the plan's activities
   - the diary form posts to the `diary_activity_id` activity with `return_to=/web/plan`, no diary form when it is 0; the idea form posts to `POST /web/ideas` with `return_to=/web/plan`
   - another user's plan not shown
 - `TestPlanWeb_Bounds`: a bounded block shows its bounds in the short form and has no «↑»; bounds equal to the slot aren't shown; a missed block is listed first at its past slot with «прошёл» and no bounds, isn't the current block on the plan and e-ink pages, and its «Выполнено» link from the calendar marks it
@@ -591,11 +585,11 @@ Create, save and delete a type through the same validation and writes as `create
   - no plans or types → a valid empty `VCALENDAR`; another user's blocks never appear
 - `TestIdeasWeb_ReturnTo` (in `tests/ideas_web_test.go`): `return_to=/web/plan` → creates the idea and redirects there; `return_to` outside `/web/` (e.g. `https://example.com`, `//example.com`) → redirects to `/web/ideas`
 - `TestBrowseCreatePointWeb_ReturnTo` (in `tests/progress_browse_web_test.go`): `return_to=/web/plan` → creates the point and redirects there; `return_to` outside `/web/` → redirects to the activity page
-- `TestListAchievements_ActivityIDs` (in `tests/achievements_test.go`): only achievements on the given activities and their steps
 - `TestEditProfile_DiaryActivity` (in `tests/profile_test.go`): set and clear `diary_activity_id`; another user's or a non-existent activity fails
 
 ## Changelog
 
+- **19-12-26** — achievements removed: no achievement tiles on the plan page, no `ActivityIDs` achievement filter (Overview, Architecture Diagrams, HTTP Handlers, E2E Tests)
 - **13-12-26** — fixes to plan blocks: a done block closes its one_time step when it is the plan's last pending block on it; blocks on paused activities are allowed; blocks carry `created_at` in the MCP output and a computed `unplanned` flag (created more than 6 hours after the plan) (Overview, Database Schema rules, Go Code Structure, MCP Tools, Configuration, E2E Tests). Time bounds of a block: optional `not_before` / `not_after` that narrow the type's window (a meeting at a fixed hour, the planning block not before the last weekend); bounded blocks are laid out first and can't be raised; a pending block with no slot left inside its bounds is missed: it stays at its last slot in the past, in the calendar with its done links, and is never the current block; two bounded blocks may overlap; bounds shown short in brackets after the slot, a missed block without them (Overview, Architecture Diagrams, Database Schema, Go Code Structure, MCP Tools, HTTP Handlers, E2E Tests)
 - **07-12-26** — `GET /web/plan/eink` opens with a screen key instead of falling back to user 1 (HTTP Handlers, E2E Tests). Plan blocks in the calendar: block types (`plan_block_types`: name and a JSONB `schedule` of duration, one weekly window of chosen weekdays and one time of day, optional daily limit) with MCP tools and the `GET /web/plan/types` page; `type_id` on blocks (required for new ones, nullable); slots computed on every read from now by type (`LayOut`, `CurrentBlock`), never stored; the current block is the earliest slot; skip replaced by raise to the top of the type (`POST /web/plan/blocks/{id}/raise`); done banner `?done=`; calendar «Выполнено» link `GET /web/plan/blocks/{id}/done` and «Выполнено с заметкой» page `GET /web/plan/blocks/{id}` behind the web session; `.ics` feed `GET /web/plan/feed.ics` with the screen key; raise only within active types (window open now with pending blocks, else the next window), a small «↑» instead of «Наверх» and the active types highlighted on the plan page (`ActiveTypes`); a block without a type is of the built-in default type (60 min, any time, 2 a day), `type_id` optional again; the layout goes past `ends_at` (every pending block has a slot, «Конец плана» row instead of «Без времени», past-end blocks left out of the feed); the e-ink current block shows its type (Overview, Architecture Diagrams, Database Schema, Go Code Structure, MCP Tools, HTTP Handlers, Configuration, E2E Tests)
 - **29-11-26** — initial version: architecture of the planning subdomain (Overview, Architecture Diagrams, Database Schema, Go Code Structure); a plan is a focus and a queue of untimed blocks with at most one open plan per user (no statuses, a new plan ends the open one); screens show the open plan, else the newest as expired; every block works on an activity, optionally on a step or as a spike on an idea (a spike on a new idea is a block of 70); priority vital, important or optional; marked done (value +1 and note = title, or a custom value with a comment; no planned value) or skipped by swapping with the next pending block; activity 70 stays and every plan has its planning block; a block is done when its `progress_point_id` is set, no status column; blocks have `updated_at`; no indexes; MCP tools: create_plan, get_plan, list_plans, edit_plan, add_plan_blocks, edit_plan_block, delete_plan_block, mark_plan_block_done, delete_plan (MCP Tools, Overview); marking done = creating the point + `UpdatePlanBlock`, no dedicated repository method; web pages `GET /web/plan/eink`, `GET /web/plan` and its done / skip forms, diary and idea forms posting to the existing routes with `return_to`, `AchievementFilter.ActivityIDs`, profile setting `diary_activity_id` (HTTP Handlers, Configuration, Overview); E2E tests in `tests/planning_test.go` and `tests/planning_web_test.go` (E2E Tests); the follow-ups section removed once «Ритуалы и процесс», «Механика системы» and the MCP instructions were updated

@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,9 +23,6 @@ import (
 
 // pgUniqueViolation is the Postgres SQLSTATE code for a unique constraint/index violation.
 const pgUniqueViolation = "23505"
-
-// pgForeignKeyViolation is the Postgres SQLSTATE code for a foreign-key constraint violation.
-const pgForeignKeyViolation = "23503"
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
@@ -174,14 +170,6 @@ func (r *repository) TruncateUserData(ctx context.Context, userID int64) error {
 		}
 	}
 
-	// achievements.exercise_id/activity_id/step_id are real FKs into exercises/activities/steps —
-	// deleted first so those tables' own deletes below don't hit a
-	// foreign-key violation.
-	_, err := r.db.Exec(ctx, `DELETE FROM achievements WHERE user_id = $1`, userID)
-	if err != nil {
-		return err
-	}
-
 	if _, err := r.db.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID); err != nil {
 		return err
 	}
@@ -192,7 +180,7 @@ func (r *repository) TruncateUserData(ctx context.Context, userID int64) error {
 		}
 	}
 
-	_, err = r.db.Exec(ctx, `DELETE FROM ideas WHERE user_id = $1`, userID)
+	_, err := r.db.Exec(ctx, `DELETE FROM ideas WHERE user_id = $1`, userID)
 	if err != nil {
 		return err
 	}
@@ -532,24 +520,6 @@ func (r *repository) GetTopMerchants(ctx context.Context, userID int64, from, to
 
 func (r *repository) GetSpendingForPeriod(ctx context.Context, userID int64, from, to time.Time) ([]domain.SpendingByCategory, error) {
 	return r.GetSpendingByCategory(ctx, userID, from, to, 1)
-}
-
-// GetCategorySpend sums expense transactions whose category starts with the
-// given prefix, within [from, to] — the same query the old Budget/
-// BudgetProgress used, now achievement-scoped and powering money_spend achievements (see
-// docs/functions/achievements-spec.md).
-func (r *repository) GetCategorySpend(ctx context.Context, userID int64, category string, from, to time.Time) (float64, error) {
-	var spent float64
-	err := r.db.QueryRow(ctx, `
-		SELECT COALESCE(SUM(amount_eur), 0)
-		FROM transactions
-		WHERE user_id = $1
-		  AND type = 'expense'
-		  AND category LIKE $2 || '%'
-		  AND transacted_at >= $3
-		  AND transacted_at <= $4`, userID, category, from, to,
-	).Scan(&spent)
-	return spent, err
 }
 
 func (r *repository) GetBalance(ctx context.Context, userID int64, from, to time.Time) (domain.BalanceResult, error) {
@@ -1927,16 +1897,10 @@ func (r *repository) UpdateActivity(ctx context.Context, activity *domain.Activi
 }
 
 // DeleteActivity hard-deletes an activity; its activity_progress rows
-// cascade via fk_progress_activity, but an achievement still referencing it
-// (achievements.activity_id has no ON DELETE clause) blocks the delete with a
-// foreign-key violation, surfaced here as a clear error.
+// cascade via fk_progress_activity.
 func (r *repository) DeleteActivity(ctx context.Context, activityID int64, userID int64) error {
 	result, err := r.db.Exec(ctx, `DELETE FROM activities WHERE id = $1 AND user_id = $2`, activityID, userID)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation {
-			return fmt.Errorf("cannot delete activity: an achievement still references it — delete or repoint the achievement first")
-		}
 		return err
 	}
 
@@ -2070,10 +2034,6 @@ func (r *repository) refreshLastPointAt(ctx context.Context, activityID int64) e
 // a match.
 func applyProgressFilter(query squirrel.SelectBuilder, filter domain.ProgressFilter) squirrel.SelectBuilder {
 	query = query.Where(squirrel.Eq{"user_id": filter.UserID})
-
-	if filter.ExecutedStepID != 0 {
-		query = query.Where(squirrel.Eq{"executed_step_id": filter.ExecutedStepID})
-	}
 
 	if filter.ActivityID != 0 {
 		query = query.Where(squirrel.Eq{"activity_id": filter.ActivityID})
@@ -2461,16 +2421,10 @@ func (r *repository) UpdateStep(ctx context.Context, step *domain.Step) error {
 	return nil
 }
 
-// DeleteStep hard-deletes a step; an achievement still referencing it
-// (achievements.step_id has no ON DELETE clause) blocks the delete with a
-// foreign-key violation, surfaced here as a clear error.
+// DeleteStep hard-deletes a step.
 func (r *repository) DeleteStep(ctx context.Context, stepID int64, userID int64) error {
 	result, err := r.db.Exec(ctx, `DELETE FROM steps WHERE id = $1 AND user_id = $2`, stepID, userID)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation {
-			return fmt.Errorf("cannot delete step: an achievement still references it — delete the achievement first")
-		}
 		return err
 	}
 
@@ -2500,215 +2454,6 @@ func (r *repository) GetTrendStats(ctx context.Context, activityID int64, userID
 	}
 
 	return stats, nil
-}
-
-// ---------------------------------------------------------------------------
-// Achievements tracking (see docs/functions/achievements-spec.md)
-// ---------------------------------------------------------------------------
-
-// achievementDetails is the JSON shape stored in achievements.details — assembled from and
-// unpacked back into domain.Achievement's typed fields only here; action/achievements and
-// the MCP tool handlers never see raw JSON, only domain.Achievement (see
-// achievements-spec.md Best Practices).
-type achievementDetails struct {
-	Category           *string  `json:"category,omitempty"`
-	Unit               *string  `json:"unit,omitempty"`
-	BaselineBalanceEUR *float64 `json:"baseline_balance_eur,omitempty"`
-	WeightKg           *float64 `json:"weight_kg,omitempty"`
-}
-
-func marshalAchievementDetails(g *domain.Achievement) ([]byte, error) {
-	return json.Marshal(achievementDetails{
-		Category:           g.Category,
-		Unit:               g.Unit,
-		BaselineBalanceEUR: g.BaselineBalanceEUR,
-		WeightKg:           g.WeightKg,
-	})
-}
-
-// achievementRowScanner is satisfied by both pgx.Row (QueryRow) and pgx.Rows
-// (Query, one row at a time via Next()), so scanAchievement works for both GetAchievement
-// and ListAchievements.
-type achievementRowScanner interface {
-	Scan(dest ...any) error
-}
-
-func scanAchievement(row achievementRowScanner) (*domain.Achievement, error) {
-	var g domain.Achievement
-	var details []byte
-	err := row.Scan(
-		&g.ID, &g.UserID, &g.Name, &g.AchievementType, &g.ExerciseID, &g.ActivityID, &g.StepID,
-		&g.TargetValue, &g.CurrentValue, &details, &g.StartsAt, &g.EndsAt,
-		&g.CreatedAt, &g.UpdatedAt,
-	)
-	if err != nil {
-		return nil, err
-	}
-	var d achievementDetails
-	if err := json.Unmarshal(details, &d); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal achievement details: %w", err)
-	}
-	g.Category = d.Category
-	g.Unit = d.Unit
-	g.BaselineBalanceEUR = d.BaselineBalanceEUR
-	g.WeightKg = d.WeightKg
-	return &g, nil
-}
-
-const achievementColumns = "id, user_id, name, achievement_type, exercise_id, activity_id, step_id, target_value, current_value, details, starts_at, ends_at, created_at, updated_at"
-
-func (r *repository) CreateAchievement(ctx context.Context, g *domain.Achievement) (int64, error) {
-	details, err := marshalAchievementDetails(g)
-	if err != nil {
-		return 0, err
-	}
-	now := time.Now().UTC()
-	g.CreatedAt = now
-	g.UpdatedAt = now
-
-	var id int64
-	err = r.db.QueryRow(ctx, `
-		INSERT INTO achievements (user_id, name, achievement_type, exercise_id, activity_id, step_id, target_value, current_value, details, starts_at, ends_at, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-		RETURNING id`,
-		g.UserID, g.Name, g.AchievementType, g.ExerciseID, g.ActivityID, g.StepID, g.TargetValue, g.CurrentValue,
-		details, g.StartsAt, g.EndsAt, g.CreatedAt, g.UpdatedAt,
-	).Scan(&id)
-	return id, err
-}
-
-// UpdateAchievement is the only way to write to an existing achievement — every caller
-// (the update_achievement MCP tool, refresh_achievements' recompute, log_achievement_progress's
-// increment) builds a domain.AchievementUpdate and goes through this one dynamic
-// partial update (see achievements-spec.md Best Practices). Category/Unit are
-// never both set on the same call in practice — an achievement_type that allows one
-// never allows the other — so the two jsonb_set branches never collide in
-// the same generated SET clause.
-func (r *repository) UpdateAchievement(ctx context.Context, userID int64, update domain.AchievementUpdate) error {
-	psql := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
-	q := psql.Update("achievements").Where(squirrel.Eq{"id": update.ID, "user_id": userID})
-
-	if update.Name != nil {
-		q = q.Set("name", *update.Name)
-	}
-	if update.TargetValue != nil {
-		q = q.Set("target_value", *update.TargetValue)
-	}
-	if update.CurrentValue != nil {
-		q = q.Set("current_value", *update.CurrentValue)
-	}
-	if update.ClearEndsAt {
-		q = q.Set("ends_at", nil)
-	} else if update.EndsAt != nil {
-		q = q.Set("ends_at", *update.EndsAt)
-	}
-	if update.Category != nil {
-		q = q.Set("details", squirrel.Expr("jsonb_set(details, '{category}', to_jsonb(?::text))", *update.Category))
-	}
-	if update.Unit != nil {
-		q = q.Set("details", squirrel.Expr("jsonb_set(details, '{unit}', to_jsonb(?::text))", *update.Unit))
-	}
-	q = q.Set("updated_at", time.Now().UTC())
-
-	sql, args, err := q.ToSql()
-	if err != nil {
-		return err
-	}
-	tag, err := r.db.Exec(ctx, sql, args...)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("achievement not found")
-	}
-	return nil
-}
-
-func (r *repository) GetAchievement(ctx context.Context, achievementID int64, userID int64) (*domain.Achievement, error) {
-	row := r.db.QueryRow(ctx, `SELECT `+achievementColumns+` FROM achievements WHERE id = $1 AND user_id = $2`, achievementID, userID)
-	g, err := scanAchievement(row)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("failed to get achievement: %w", err)
-	}
-	return g, nil
-}
-
-// ListAchievements is a plain cached read of already-computed current_value
-// columns — no per-achievement_type computation happens here, only in
-// create_achievement/refresh_achievements (see achievements-spec.md Best Practices).
-func (r *repository) ListAchievements(ctx context.Context, filter domain.AchievementFilter) ([]domain.Achievement, error) {
-	psql := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
-	q := psql.Select(strings.Split(achievementColumns, ", ")...).
-		From("achievements").
-		Where(squirrel.Eq{"user_id": filter.UserID})
-
-	if filter.ActiveOnly {
-		at := filter.At
-		if at.IsZero() {
-			at = time.Now().UTC()
-		}
-		q = q.Where(squirrel.LtOrEq{"starts_at": at}).
-			Where(squirrel.Or{squirrel.Eq{"ends_at": nil}, squirrel.GtOrEq{"ends_at": at}})
-	}
-	if len(filter.Types) > 0 {
-		q = q.Where(squirrel.Eq{"achievement_type": filter.Types})
-	}
-	if len(filter.ActivityIDs) > 0 {
-		q = q.Where(squirrel.Eq{"activity_id": filter.ActivityIDs})
-	}
-	q = q.OrderBy("starts_at")
-
-	sql, args, err := q.ToSql()
-	if err != nil {
-		return nil, err
-	}
-	rows, err := r.db.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var result []domain.Achievement
-	for rows.Next() {
-		g, err := scanAchievement(rows)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, *g)
-	}
-	return result, rows.Err()
-}
-
-// GetExerciseVolume sums weight_kg * reps for an exercise since a given
-// time — powers exercise_total_volume achievements. Only sets with both weight_kg
-// and reps set count, the same restriction GetPersonalRecords already
-// applies for its own max-weight/max-volume records.
-func (r *repository) GetExerciseVolume(ctx context.Context, userID int64, exerciseID int64, since time.Time) (float64, error) {
-	var volume float64
-	err := r.db.QueryRow(ctx, `
-		SELECT COALESCE(SUM(weight_kg * reps), 0)
-		FROM sets
-		WHERE user_id = $1 AND exercise_id = $2 AND reps > 0 AND weight_kg > 0 AND created_at >= $3`,
-		userID, exerciseID, since,
-	).Scan(&volume)
-	return volume, err
-}
-
-// GetMaxRepsAtWeight returns the most reps done in one set of exerciseID at
-// weight_kg >= minWeightKg, all time (0 when there is none) — powers
-// exercise_reps_at_weight achievements.
-func (r *repository) GetMaxRepsAtWeight(ctx context.Context, userID int64, exerciseID int64, minWeightKg float64) (int64, error) {
-	var reps int64
-	err := r.db.QueryRow(ctx, `
-		SELECT COALESCE(MAX(reps), 0)
-		FROM sets
-		WHERE user_id = $1 AND exercise_id = $2 AND weight_kg >= $3`,
-		userID, exerciseID, minWeightKg,
-	).Scan(&reps)
-	return reps, err
 }
 
 // ---------------------------------------------------------------------------

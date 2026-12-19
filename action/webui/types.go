@@ -164,19 +164,6 @@ type CalendarData struct {
 	Weeks    [][]CalendarDay // each inner slice has exactly 7 CalendarDay entries
 }
 
-// AchievementTileData is one achievement rendered as a card with a progress bar (see
-// docs/functions/achievements-spec.md).
-type AchievementTileData struct {
-	Name            string
-	ProgressLabel   string  // e.g. "€420 / €1,000 (42%)", "82kg / 100kg", "14 / 30 day streak"
-	PercentComplete float64 // 0-100, clamped for the bar width (ProgressLabel still shows the real, unclamped numbers)
-	Deadline        string  // formatted, e.g. "by Dec 31, 2026" — empty hides the deadline line (no deadline set)
-	OverTarget      bool    // current exceeds target — tile renders with a warning tint. Only meaningful for achievement
-	// types where exceeding is bad (e.g. money_spend over budget); left false otherwise
-	LinkURL string // drill-down link to the underlying category/exercise/activity page; empty = not clickable
-	// (same convention as TableRow.LinkURL/CalendarDay.LinkURL)
-}
-
 // ActionField is one hidden input of a POST action button.
 type ActionField struct {
 	Name  string
@@ -205,12 +192,4 @@ type MarkdownHeading struct {
 	Level int    // 1-6
 	Text  string // plain text of the heading, without inline markup
 	ID    string // id attribute of the rendered heading, the anchor to link to
-}
-
-// AchievementTilesData is a grid of achievement tiles — either every active achievement (the
-// dedicated /web/achievements page) or a subset pre-filtered to one domain's achievement
-// types (embedded in the Money/Progress-browse/Workouts pages).
-type AchievementTilesData struct {
-	Tiles        []AchievementTileData
-	EmptyMessage string // shown instead of the grid when Tiles is empty; empty string means render nothing (see achievements-spec.md's embedded-vs-dedicated empty-state convention)
 }

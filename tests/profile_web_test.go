@@ -81,7 +81,7 @@ func (s *IntegrationTestSuite) TestProfileWeb_ScreenKey() {
 		body := get()
 		s.Contains(body, "Новый ключ")
 		s.Contains(body, "подписку по URL")
-		for _, page := range []string{"/web/plan/eink?key=", "/web/achievements/eink?key=", "/web/progress?key=", "/web/plan/feed.ics?key="} {
+		for _, page := range []string{"/web/plan/eink?key=", "/web/progress?key=", "/web/plan/feed.ics?key="} {
 			s.Contains(body, page)
 		}
 		firstKey = screenLinkKey(body)
@@ -131,7 +131,6 @@ func (s *IntegrationTestSuite) TestProfileWeb() {
 			"manifest_doc_id":                         {fmt.Sprint(ownDoc)},
 			"max_active_activities":                   {"5"},
 			"max_active_activities_per_progress_type": {"3"},
-			"max_achievements":                        {"6"},
 		}
 	}
 
@@ -165,7 +164,7 @@ func (s *IntegrationTestSuite) TestProfileWeb() {
 		stored := s.storedSettings(ctx)
 		s.Equal("5", string(stored["max_active_activities"]))
 		s.Equal(fmt.Sprint(ownDoc), string(stored["manifest_doc_id"]))
-		s.NotContains(stored, "max_achievements")
+		s.NotContains(stored, "max_active_activities_per_progress_type")
 
 		body := get().Body.String()
 		s.Contains(body, `name="max_active_activities" value="5"`)
@@ -187,12 +186,12 @@ func (s *IntegrationTestSuite) TestProfileWeb() {
 		before := s.storedSettings(ctx)
 		form := validForm()
 		form.Set("max_active_activities", "2")
-		form.Set("max_achievements", "99")
+		form.Set("max_active_activities_per_progress_type", "99")
 
 		w := post(form)
 		s.Equal(http.StatusBadRequest, w.Code)
-		s.Contains(w.Body.String(), "max_achievements must be between 1 and 50")
-		s.Contains(w.Body.String(), `name="max_achievements" value="99"`)
+		s.Contains(w.Body.String(), "max_active_activities_per_progress_type must be between 1 and 50")
+		s.Contains(w.Body.String(), `name="max_active_activities_per_progress_type" value="99"`)
 		s.Equal(before, s.storedSettings(ctx))
 	})
 }

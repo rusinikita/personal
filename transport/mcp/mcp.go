@@ -7,7 +7,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"personal/action/achievements"
 	"personal/action/docs"
 	"personal/action/food"
 	"personal/action/ideas"
@@ -106,13 +105,6 @@ func Server(db gateways.DB, tg gateways.Telegram) *mcp.Server {
 	mcp.AddTool(server, &money.GetTopMerchantsMCPDefinition, money.GetTopMerchants)
 	mcp.AddTool(server, &money.ComparePeriodsMCPDefinition, money.ComparePeriods)
 	mcp.AddTool(server, &money.GetBalanceMCPDefinition, money.GetBalance)
-
-	// Achievements tracking tools
-	mcp.AddTool(server, &achievements.CreateAchievementMCPDefinition, achievements.CreateAchievement)
-	mcp.AddTool(server, &achievements.UpdateAchievementMCPDefinition, achievements.UpdateAchievement)
-	mcp.AddTool(server, &achievements.RefreshAchievementsMCPDefinition, achievements.RefreshAchievements)
-	mcp.AddTool(server, &achievements.GetAchievementProgressMCPDefinition, achievements.GetAchievementProgress)
-	mcp.AddTool(server, &achievements.LogAchievementProgressMCPDefinition, achievements.LogAchievementProgress)
 
 	// Ideas inbox
 	mcp.AddTool(server, &ideas.CreateIdeaMCPDefinition, ideas.CreateIdea)

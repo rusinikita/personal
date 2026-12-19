@@ -323,7 +323,7 @@ Returns best-ever results for an exercise: max_weight, max_reps, max_volume (sin
 ## HTTP Handlers
 
 ### GET /web/workouts
-Read-only list view: the "Personal records · Sessions" cross-links line, then an exercise achievement tile grid, then every exercise the user has ever logged a set for, sorted by times performed (set count) descending. Columns: Name, Equipment, Description, Times performed, Max weight, Max reps, Est. 1RM (same Epley formula as `get_personal_records`). Each row links to `/web/workouts/{exercise_id}`. Built via `webui.RenderAchievementTiles` + `webui.RenderTable` on the shared design system shell (see `webui-spec.md`), behind the same `WebMiddleware` session auth as every other `/web/*` dashboard.
+Read-only list view: the "Personal records · Sessions" cross-links line, then every exercise the user has ever logged a set for, sorted by times performed (set count) descending. Columns: Name, Equipment, Description, Times performed, Max weight, Max reps, Est. 1RM (same Epley formula as `get_personal_records`). Each row links to `/web/workouts/{exercise_id}`. Built via `webui.RenderAchievementTiles` + `webui.RenderTable` on the shared design system shell (see `webui-spec.md`), behind the same `WebMiddleware` session auth as every other `/web/*` dashboard.
 
 ### GET /web/workouts/:id
 Drill-down for a single exercise: title subtitle shows the exercise's description (if any, HTML-escaped, via `DetailViewData.Description`), then stat tiles (max weight, max reps, est. 1RM, times performed) plus one dual-axis chart — weight (left Y axis, kg) and reps (right Y axis), one point per workout, its first set (see "One dual-axis chart, one point per workout — its first set" above) — built from the exercise's sets in its latest 100 workouts (one `ListExerciseSets` query, oldest-to-newest). Below the chart: the full set history table (Date, Set), newest workout first, sets inside a workout in logging order, every row linking to its workout screen — same 100-workout window, no pagination (see "Drill-down page: stat tiles, chart, then the set history" above). 404s if the exercise doesn't exist or doesn't belong to the current user.
@@ -414,6 +414,7 @@ In `tests/workout_search_exercises_test.go`:
 
 ## Changelog
 
+- **19-12-26** — achievements removed: no exercise achievement tiles on the workouts list (HTTP Handlers)
 - **21-11-26** — workout screens (`new` and `:id`) show the selected exercise's dual-axis chart below the form, shared with the exercise page (HTTP Handlers, E2E Tests)
 - **21-11-26** — `archived` flag on exercises, set via `edit_exercise`; archived exercises hidden from `list_exercises` and the web selector, history and records kept (Architecture Diagrams, Database Schema, Go Code Structure, MCP Tools, HTTP Handlers, E2E Tests)
 - **01-11-26** — closed exercise field shows the full item label with the previous set, not only the name (HTTP Handlers, E2E Tests)

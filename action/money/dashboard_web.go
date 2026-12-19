@@ -19,15 +19,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"personal/action/achievements"
 	"personal/action/webui"
 	"personal/domain"
 	"personal/gateways"
 )
-
-// moneyAchievementTypes is which achievement_types Money's embedded tile grid shows (see
-// docs/functions/achievements-spec.md).
-var moneyAchievementTypes = []domain.AchievementType{domain.AchievementTypeMoneySaving, domain.AchievementTypeMoneySpend}
 
 // displayTimezone is the timezone day boundaries (the transactions list's
 // ?from/?to filter and the calendar's day grouping) are computed in,
@@ -307,13 +302,7 @@ func MoneyDashboardWebHandler(c *gin.Context) {
 		Points:     trendPoints,
 	}
 
-	achievementTiles, err := achievements.BuildAchievementTiles(ctx, db, userID, now, moneyAchievementTypes, nil)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "Failed to load achievements: %v", err)
-		return
-	}
-
-	content := webui.RenderStatTiles(stats) + webui.RenderAchievementTiles(webui.AchievementTilesData{Tiles: achievementTiles}) +
+	content := webui.RenderStatTiles(stats) +
 		webui.RenderComboChart(trendChart) + moneyDashboardLinks + webui.RenderTable(table)
 
 	c.Header("Content-Type", "text/html; charset=utf-8")

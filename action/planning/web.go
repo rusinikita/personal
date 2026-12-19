@@ -1,6 +1,6 @@
 // Package planning's tablet page: GET /web/plan shows the plan of the
 // period with done / done with a comment on the current block, the pending
-// blocks by slot with «↑» on active types, achievements of the planned activities and
+// blocks by slot with «↑» on active types and
 // quick diary and idea forms; POST /web/plan/blocks/{id}/done and /raise act
 // on a block, GET /web/plan/blocks/{id}/done is the calendar's done link.
 package planning
@@ -17,7 +17,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"personal/action/achievements"
 	"personal/action/profile"
 	"personal/action/webui"
 	"personal/domain"
@@ -203,7 +202,6 @@ type planPageData struct {
 	ActiveLabel string
 	ActiveNow   string
 	Done        template.HTML
-	Tiles       template.HTML
 
 	DiaryActivityID int64
 	ReturnTo        string
@@ -253,8 +251,6 @@ const planPageSrc = `{{if .Error}}<p style="color: var(--pico-del-color)">{{.Err
 {{end}}{{if .Done}}<h3>Сделано</h3>
 {{.Done}}
 {{end}}{{else}}<p>Плана нет</p>
-{{end}}{{if .Tiles}}<h3>Achievements</h3>
-{{.Tiles}}
 {{end}}{{if .DiaryActivityID}}<h3>Дневник</h3>
 <form method="POST" action="/web/progress/browse/{{.DiaryActivityID}}/points">
 <input type="hidden" name="value" value="1">
@@ -476,8 +472,7 @@ func renderPlanPage(c *gin.Context, formError string) {
 }
 
 // fillPlanData fills the plan sections of the page: the current block with
-// its actions (open plan only), the queue, the done blocks and the
-// achievements of the plan's activities.
+// its actions (open plan only), the queue and the done blocks.
 func fillPlanData(c *gin.Context, db gateways.DB, plan *domain.Plan, at time.Time, loc *time.Location, data *planPageData) error {
 	ctx := c.Request.Context()
 	userID := webui.CurrentUserID(c)
@@ -591,31 +586,7 @@ func fillPlanData(c *gin.Context, db gateways.DB, plan *domain.Plan, at time.Tim
 			Rows:    doneRows,
 		})
 	}
-
-	activityIDs := planActivityIDs(plan)
-	if len(activityIDs) > 0 {
-		tiles, err := achievements.BuildAchievementTiles(ctx, db, userID, at, nil, activityIDs)
-		if err != nil {
-			return err
-		}
-		if len(tiles) > 0 {
-			data.Tiles = webui.RenderAchievementTiles(webui.AchievementTilesData{Tiles: tiles})
-		}
-	}
 	return nil
-}
-
-// planActivityIDs are the distinct activities of the plan's blocks.
-func planActivityIDs(plan *domain.Plan) []int64 {
-	seen := map[int64]bool{}
-	var ids []int64
-	for _, b := range plan.Blocks {
-		if !seen[b.ActivityID] {
-			seen[b.ActivityID] = true
-			ids = append(ids, b.ActivityID)
-		}
-	}
-	return ids
 }
 
 func firstLine(body string) string {

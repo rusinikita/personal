@@ -2,6 +2,16 @@
 
 Ideas that were written up in the backlog and then deliberately decided against, kept here instead of deleted so the reasoning isn't lost and the idea doesn't get re-proposed without knowing why it was rejected the first time. Each item keeps its original description and `**Why:**` (the case for doing it) plus a `**Won't do because:**` explaining the reversal.
 
+## 06-12-26 — Achievements: rework into a profile tab of earned achievements
+
+Remove the current achievements feature from MCP and the web (progress tracking per type, `/web/achievements`, the e-ink page, the tiles embedded in Money, Progress and Workouts) and replace it with a tab on the profile page that lists achievements already earned. The agent creates them at the retro, as a record of what was achieved, not a target with computed progress.
+
+**Why:** achievements as targets with computed progress duplicate what activities, steps and plans already track, and they aren't used in the current process. What the retro needs is a place to write down what was actually achieved and see it later.
+
+**Open question:** decide in the feature doc what an earned achievement holds (title, description, date, link to an activity or a value), whether existing achievement rows are migrated or dropped, and what replaces the achievements e-ink page (related to 01-11-26 — New glanceable dashboard for e-ink displays and a desk tablet).
+
+**Won't do because:** the removal part was done on 19-12-26 (MCP tools, web pages, e-ink page, embedded tiles, `max_achievements`; the `achievements` and leftover `budgets` tables renamed to `unused_*`). The profile tab of earned achievements is dropped: the log of achievements is kept as a document instead, with images later once documents can hold them.
+
 ## 04-09-26 — Goal card UX: last-updated time and per-card refresh icon
 
 On the goal card (`action/webui/templates/components/goal_tiles.html`), show when the goal's progress was last updated, plus a refresh icon on each card to trigger progress refresh for that individual goal (rather than only a global refresh).

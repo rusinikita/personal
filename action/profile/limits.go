@@ -8,11 +8,10 @@ import (
 	"personal/gateways"
 )
 
-// Limits are the effective WIP-limit settings, read by progress and achievements.
+// Limits are the effective WIP-limit settings, read by progress.
 type Limits struct {
 	MaxActiveActivities      int
 	MaxActivePerProgressType int
-	MaxAchievements          int
 	ExemptActivityIDs        map[int64]bool
 }
 
@@ -35,7 +34,6 @@ func LoadLimits(ctx context.Context, db gateways.DB, userID int64) (Limits, erro
 	limits := Limits{
 		MaxActiveActivities:      intSetting("max_active_activities"),
 		MaxActivePerProgressType: intSetting("max_active_activities_per_progress_type"),
-		MaxAchievements:          intSetting("max_achievements"),
 		ExemptActivityIDs:        map[int64]bool{},
 	}
 	for _, id := range storedIDs(user, "limit_exempt_activity_ids") {

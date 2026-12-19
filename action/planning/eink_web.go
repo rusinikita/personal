@@ -160,8 +160,8 @@ type einkData struct {
 
 // EinkWebHandler renders GET /web/plan/eink: a fixed-viewport, black-and-white
 // screenshot page for the e-ink display with the focus, the current block,
-// the next pending blocks and the vital and important blocks left. Like
-// GET /web/achievements/eink it is opened by a screen key, no login.
+// the next pending blocks and the vital and important blocks left. It is
+// opened by a screen key, no login.
 func EinkWebHandler(c *gin.Context) {
 	ctx := c.Request.Context()
 	db := gateways.DBFromContext(ctx)

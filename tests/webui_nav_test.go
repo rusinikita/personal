@@ -23,7 +23,6 @@ var navSectionLinks = []string{
 	`<a href="/web/plan"`,
 	`<a href="/web/workouts"`,
 	`<a href="/web/progress/browse"`,
-	`<a href="/web/achievements"`,
 	`<a href="/web/money"`,
 	`<a href="/web/ideas"`,
 	`<a href="/web/docs"`,
@@ -113,7 +112,7 @@ func TestBuildNav(t *testing.T) {
 		labels = append(labels, item.Label)
 		assert.Equal(t, item.Label == "Progress", item.Active, "%s active flag", item.Label)
 	}
-	assert.Equal(t, []string{"Plan", "Workouts", "Progress", "Achievements", "Money", "Ideas", "Docs", "Learning"}, labels)
+	assert.Equal(t, []string{"Plan", "Workouts", "Progress", "Money", "Ideas", "Docs", "Learning"}, labels)
 }
 
 func (s *IntegrationTestSuite) TestRootRedirect() {

@@ -190,6 +190,12 @@ ALTER TABLE activity_progress ADD COLUMN IF NOT EXISTS executed_step_id BIGINT R
 CREATE INDEX IF NOT EXISTS idx_progress_executed_step_id ON activity_progress(executed_step_id) WHERE executed_step_id IS NOT NULL;
 ```
 
+The removed achievements table goes with its migration file `z_achievements.sql`; `progress.sql` keeps it with its data under an `unused_` name:
+
+```sql
+ALTER TABLE IF EXISTS achievements RENAME TO unused_achievements;
+```
+
 ## Go Code Structure
 
 ### Domain Models
@@ -404,7 +410,7 @@ type ProgressRepository interface {
     ListActivities(ctx context.Context, filter ActivityFilter) ([]Activity, error)
     CountActivities(ctx context.Context, filter ActivityFilter) (int, error) // same WHERE clauses as ListActivities, ignores Limit/Offset — for browse-view pagination
     UpdateActivity(ctx context.Context, activity *Activity) error // now also writes progress_type, status, deferred_until; finishing/dropping goes through here too, no separate FinishActivity method
-    DeleteActivity(ctx context.Context, activityID int64, userID int64) error // hard delete; activity_progress rows cascade via FK, but an achievement still referencing this activity (achievements.activity_id, no ON DELETE clause) blocks it with a foreign-key violation
+    DeleteActivity(ctx context.Context, activityID int64, userID int64) error // hard delete; activity_progress rows cascade via FK
 
     // Progress CRUD
     CreateProgress(ctx context.Context, progress *ActivityPoint) (int64, error) // writes executed_step_id; caller has already validated it
@@ -449,7 +455,7 @@ Creates a new trackable activity (name, progress_type, frequency_days, optional 
 Updates mutable fields (name, description, frequency_days, life_part_ids, progress_type, status, deferred_until, started_at, ended_at) of an existing activity. At least one field required; unspecified fields keep their current value. Changing `progress_type` does not touch existing points — use `edit_progress_point` per point to remap stale values to the new type's semantics. `status` moves an activity between active/paused/finished/dropped directly — this is also how an activity is marked complete (`status: "finished"` or `status: "dropped"`, together with `ended_at`) now that there's no separate `finish_activity` tool; `deferred_until` is only meaningful alongside `status=paused`. Rejects the edit and changes nothing when making the activity active, or moving an active one to another `progress_type`, would break the WIP limit (`checkActivityLimits`, see Overview).
 
 ### delete_activity
-Permanently deletes an activity by ID, scoped to the owning user — including all its `activity_progress` history (`ON DELETE CASCADE`). This is different from `status: "dropped"` via `edit_activity`: dropping keeps the activity and its history around (just marked over, still shows in the finished/dropped list and in stats), while `delete_activity` erases the row and its progress points for good. Errors if the activity doesn't exist / isn't owned by the user, or if an achievement still references it (`achievements.activity_id` has no `ON DELETE CASCADE` — the achievement must be deleted or repointed first). Cannot be undone.
+Permanently deletes an activity by ID, scoped to the owning user — including all its `activity_progress` history (`ON DELETE CASCADE`). This is different from `status: "dropped"` via `edit_activity`: dropping keeps the activity and its history around (just marked over, still shows in the finished/dropped list and in stats), while `delete_activity` erases the row and its progress points for good. Errors if the activity doesn't exist / isn't owned by the user. Cannot be undone.
 
 ### get_activity_list
 Lists activities ordered by frequency_days ASC, then name. `active_only=true` returns `status='active'` activities in `activities` plus, separately, every `status='paused'` activity in `paused_activities` — so a paused activity is never silently missing, just shown in its own section. `active_only=false` returns finished/dropped activities (unchanged). Each returned activity now also includes `life_part_ids` (empty if uncategorized) — cross-reference against `list_life_parts` for names.
@@ -495,7 +501,7 @@ Lists steps, each with its activity's name, optionally filtered to one activity_
 Renders a read-only dashboard of all activities with recent progress, staleness indicators, and trend summaries. **Auth**: screen key (`?key=`, `ScreenMiddleware` in `auth-spec.md`), `401` without it; the handler's own fallback to user 1 is removed. Purpose-built fixed-viewport/B&W/top-5-only screenshot page (`dashboard_web.go`) — untouched by the browse view below.
 
 ### GET /web/progress/browse
-New free-scrolling, full-color browse page built on the `action/webui` design system. Shows an activity achievement tile grid above the lists, then **one unpaginated table** covering all active activities, grouped into 4 sections by `progress_type` via heading rows, in fixed order — Habit, Promise, Project, Mood — columns Name, Life parts, Description, Frequency, Last update (no Type column, redundant with the heading rows); a type with no active activities still renders its heading row with no rows under it. Each (active) activity's open steps (`status=active`) are shown compact under its name within the Name/Description cell — this section only lists active activities to begin with, so steps naturally never show for a paused/finished/dropped activity. Each row's "Life parts" cell shows one tag per `LifePartIDs` entry (name + hover tooltip showing the life part's description); an activity with no life parts gets an empty cell there. Links to the paused/finished/future lists (`browseCrossLinks`: Active · Finished · Future · Paused) and to each activity's drill-down. Protected by `WebMiddleware` like every other `/web/*` route.
+New free-scrolling, full-color browse page built on the `action/webui` design system. Shows **one unpaginated table** covering all active activities, grouped into 4 sections by `progress_type` via heading rows, in fixed order — Habit, Promise, Project, Mood — columns Name, Life parts, Description, Frequency, Last update (no Type column, redundant with the heading rows); a type with no active activities still renders its heading row with no rows under it. Each (active) activity's open steps (`status=active`) are shown compact under its name within the Name/Description cell — this section only lists active activities to begin with, so steps naturally never show for a paused/finished/dropped activity. Each row's "Life parts" cell shows one tag per `LifePartIDs` entry (name + hover tooltip showing the life part's description); an activity with no life parts gets an empty cell there. Links to the paused/finished/future lists (`browseCrossLinks`: Active · Finished · Future · Paused) and to each activity's drill-down. Protected by `WebMiddleware` like every other `/web/*` route.
 
 ### GET /web/progress/browse/paused
 Lists activities where `status = 'paused'` (`ListActivities(Statuses: [paused])`), same combined-across-types table shape and pagination as `/finished` and `/future` (via `renderActivityList`), with a "Deferred until" column in place of Finished/Starts, a "Life parts" column (same as the main browse page), and a back link.
@@ -809,7 +815,7 @@ In `tests/progress_test.go`:
 - `TestCreateProgressPoint_*`: success; invalid value
 - `TestGetActivityStats`: Test Activity
 - `TestEditActivity_*`: mark finished; mark paused with deferred until; invalid status; update name; update description; clear description; update frequency days; update multiple fields; not found; no fields provided; invalid frequency days; update progress type; invalid progress type
-- `TestDeleteActivity_*`: success; not found; blocked by achievement reference
+- `TestDeleteActivity_*`: success; not found
 - `TestCreateActivity_*`: success; with all fields; invalid progress type; invalid frequency days; empty name; future started at, not in list
 - `TestCreateActivity_Limits`: total limit reached, rejected with the counted activities listed; per-type limit reached, rejected; paused, finished and dropped activities don't count; future-dated active activity counts; exempt activity doesn't count; limit changed in settings applies; other user's activities don't count
 - `TestEditActivity_Limits`: resuming a paused activity at total limit, rejected and unchanged; changing progress type into a full type, rejected; resuming within limit succeeds; renaming while over a lowered limit succeeds; pausing while over limit succeeds; exempt activity resumes when full
@@ -818,6 +824,7 @@ In `tests/progress_test.go`:
 
 ## Changelog
 
+- **19-12-26** — achievements removed: `delete_activity` no longer blocked by an achievement, no achievement tiles on the browse page; `progress.sql` renames the `achievements` table to `unused_achievements` (Database Schema, Go Code Structure, MCP Tools, HTTP Handlers, E2E Tests)
 - **07-12-26** — `GET /web/progress` opens with a screen key, its fallback to user 1 removed (HTTP Handlers, E2E Tests)
 - **28-11-26** — WIP limit enforced on every write that makes an activity count toward it (`create_activity`, `edit_activity` on status and progress_type), through one shared `checkActivityLimits`; limits and exemptions come from profile settings (Overview, Go Code Structure, MCP Tools, E2E Tests)
 - **03-10-26** — migrated to the new spec template: removed Best Practices Applied and the sequence diagrams together with every reference to them; added E2E Tests; added Changelog (Architecture Diagrams, E2E Tests, Changelog)

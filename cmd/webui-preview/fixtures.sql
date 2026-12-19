@@ -100,16 +100,6 @@ INSERT INTO transactions (user_id, type, amount_original, currency, amount_eur, 
     (1, 'expense', 18, 'EUR', 18, 'Revolut', 'transport', 'Bolt', now() - interval '1 day', now() - interval '1 day');
 
 -- =====================================================
--- Achievements
--- =====================================================
-INSERT INTO achievements (user_id, name, achievement_type, exercise_id, activity_id, target_value, current_value, details, starts_at, ends_at) VALUES
-    (1, 'Emergency Fund', 'money_saving', NULL, NULL, 5000, 2100, '{"baseline_balance_eur": 1000}', now() - interval '2 months', now() + interval '3 months'),
-    (1, 'Food Budget', 'money_spend', NULL, NULL, 400, 96.5, '{"category": "food"}', now() - interval '20 days', NULL),
-    (1, 'Bench Press 100kg', 'exercise_max_weight', 1, NULL, 100, 82.5, '{"unit": "kg"}', now() - interval '1 month', NULL),
-    (1, 'Gym 30 Times', 'activity_occurrence_count', NULL, 2, 30, 12, '{"unit": "sessions"}', now() - interval '14 days', NULL),
-    (1, 'Read 12 Books', 'manual', NULL, NULL, 12, 5, '{"unit": "books"}', now() - interval '6 months', now() + interval '6 months');
-
--- =====================================================
 -- Ideas
 -- =====================================================
 INSERT INTO ideas (id, user_id, body, status, resolution, merged_into_id, resolved_at, created_at, updated_at) VALUES

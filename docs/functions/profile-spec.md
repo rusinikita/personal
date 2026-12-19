@@ -5,8 +5,8 @@
 Subdomain (`action/profile`) that makes users real rows in the database and gives each user a profile: their own settings and a link to their manifest. Until now users lived only in the `USERS` env var and every tunable value was hardcoded.
 
 - A **user** is an id, a login name, a bcrypt password hash, settings and `created_at`. The `users` table replaces the `USERS` env var as the login store (see `auth-spec.md`); `USERS` is retired. Existing users are moved once by hand: a SQL insert into the production database with the same ids and bcrypt hashes. The app has no code to create users.
-- **Settings** are a key-value JSONB object on the user row. Only values the user changed are stored; a key that is absent reads as its default. Every known key has a kind, a default and its validation in code (see Configuration): an `int` key has an allowed range, a `doc` key holds the id of one of the user's own documents (0 = none), an `activities` key holds a list of ids of the user's own activities (default empty). An unknown key or an invalid value is an error. Keys: `manifest_doc_id`; the WIP limits (max active activities in total, max active activities per `progress_type`, max achievements); and `limit_exempt_activity_ids`, the active activities left out of both activity limits (service ones such as weekly planning or the journal, «Ритуалы и процесс» §2.6).
-- The **limits are enforced** in `progress` (`progress-spec.md`) and `achievements` (`achievements-spec.md`), which read them through one exported `profile.LoadLimits`.
+- **Settings** are a key-value JSONB object on the user row. Only values the user changed are stored; a key that is absent reads as its default. Every known key has a kind, a default and its validation in code (see Configuration): an `int` key has an allowed range, a `doc` key holds the id of one of the user's own documents (0 = none), an `activities` key holds a list of ids of the user's own activities (default empty). An unknown key or an invalid value is an error. Keys: `manifest_doc_id`; the WIP limits (max active activities in total, max active activities per `progress_type`); and `limit_exempt_activity_ids`, the active activities left out of both activity limits (service ones such as weekly planning or the journal, «Ритуалы и процесс» §2.6).
+- The **limits are enforced** in `progress` (`progress-spec.md`), which reads them through one exported `profile.LoadLimits`.
 - The **manifest** is one of the user's documents (`docs-spec.md`): the setting `manifest_doc_id` says which document it is. No foreign key: ownership is checked in code on write, and a deleted or foreign id reads as no manifest. Its content is read and edited with the existing doc tools. What the manifest contains and how the agent uses it is defined later.
 
 Interfaces:
@@ -47,7 +47,6 @@ graph TD
     Profile --> DB[(Postgres: users, docs, activities, user_keys)]
     Profile -->|NewScreenKey, EncodeScreenKey| Auth
     Progress[action/progress] -->|LoadLimits| Profile
-    Achievements[action/achievements] -->|LoadLimits| Profile
     Auth --> DB
 ```
 
@@ -66,6 +65,12 @@ CREATE TABLE IF NOT EXISTS users (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (jsonb_typeof(settings) = 'object')
 );
+```
+
+Cleanup of the removed `max_achievements` setting (idempotent):
+
+```sql
+UPDATE users SET settings = settings - 'max_achievements' WHERE settings ? 'max_achievements';
 ```
 
 `id` is not generated: users moved by hand keep their ids from `USERS`, so every existing `user_id` in other tables stays valid. Other tables keep `user_id` without a foreign key.
@@ -131,11 +136,10 @@ type SettingActivity struct {
     Name string `json:"name"`
 }
 
-// Limits are the effective WIP-limit settings, read by progress and achievements.
+// Limits are the effective WIP-limit settings, read by progress.
 type Limits struct {
     MaxActiveActivities      int
     MaxActivePerProgressType int
-    MaxAchievements          int
     ExemptActivityIDs        map[int64]bool
 }
 
@@ -185,7 +189,6 @@ Saves the form through the same validation and write path as `edit_profile` (not
 - **Setting `manifest_doc_id`**: kind `doc`, default 0 (none)
 - **Setting `max_active_activities`**: default 6, range 1–50
 - **Setting `max_active_activities_per_progress_type`**: default 3, range 1–50
-- **Setting `max_achievements`**: default 6, range 1–50
 - **Setting `limit_exempt_activity_ids`**: kind `activities`, default empty
 - **Password hash**: bcrypt, default cost
 
@@ -200,6 +203,7 @@ Saves the form through the same validation and write path as `edit_profile` (not
 
 ## Changelog
 
+- **19-12-26** — achievements removed: setting `max_achievements` and `Limits.MaxAchievements` dropped; stored `max_achievements` keys deleted by the migration (Overview, Architecture Diagrams, Database Schema, Go Code Structure, Configuration)
 - **07-12-26** — «Ссылки для экранов» section on the profile page and `POST /web/profile/screen-key` to replace the user's one key (Overview, Architecture Diagrams, HTTP Handlers, E2E Tests); the plan's calendar feed link among the screen links and a «Типы блоков» link to `/web/plan/types` (Overview, HTTP Handlers, E2E Tests)
 - **28-11-26** — limits are now enforced (by progress and achievements through `LoadLimits`); new `activities` setting kind and `limit_exempt_activity_ids` setting for activities outside the WIP limit, multi-select on the web page (Overview, Architecture Diagrams, Go Code Structure, MCP Tools, HTTP Handlers, Configuration, E2E Tests)
 - **21-11-26** — initial version: `users` table replacing the `USERS` env var as the login store (users moved by hand with SQL), key-value settings with WIP limits and `manifest_doc_id` as a link to a document, `get_profile` / `edit_profile`, profile web page

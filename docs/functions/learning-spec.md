@@ -82,7 +82,7 @@ Where each part happens:
 - **Vocabulary management**: both on the web (list, search, add, edit, delete) and through MCP.
 - Plans, skills, planning and scoring are done only through MCP.
 
-Plans and skills are never deleted in this version: a plan leaves the default list through its status. Learning has no link to activities or achievements.
+Plans and skills are never deleted in this version: a plan leaves the default list through its status. Learning has no link to activities.
 
 ## Architecture Diagrams
 
@@ -698,6 +698,7 @@ Deletes the word and its reviews through the same repository call as `delete_voc
 
 ## Changelog
 
+- **19-12-26** — achievements removed: Overview no longer mentions them (Overview)
 - **18-11-26** — pairs: an inline script disables a picked translation in the other dropdowns and marks it «✓ », the only client-side JS of the subdomain (`GET /web/learning/:id/review/:mode`, E2E Tests)
 - **18-11-26** — Greek accents are checked: right letters with a missing, extra or misplaced accent score 3, not 4 (Answer check, Configuration, E2E Tests)
 - **18-11-26** — word review modes picked by the user on the plan page: flashcard, pairs, write translation, write term, with automatic answer check and scores; reviews store mode (typed text is not stored); mode `exercise` for indirect reviews; fill-the-gap stays a chat exercise scored via `log_vocabulary_reviews` (Overview, ERD, C4, DDL, Domain Models, Repository, `plan_vocabulary`, `log_vocabulary_reviews`, `list_vocabulary_reviews`, plan page and review handlers, Configuration, E2E Tests)
