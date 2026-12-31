@@ -255,60 +255,64 @@ INSERT INTO learning_exercises (user_id, skill_id, kind, content, planned_for, a
     (1, 5, 'kubectl', 'Roll back the nginx deployment to the previous revision.', pg_temp.learning_day(0), NULL, NULL, NULL, NULL, NULL, now() - interval '2 days'),
     (1, 6, 'kubectl', 'Expose the nginx deployment on port 80 inside the cluster and curl it from another pod.', pg_temp.learning_day(3), NULL, NULL, NULL, NULL, NULL, now() - interval '2 days');
 
-INSERT INTO vocabulary (id, user_id, learning_plan_id, skill_id, term, translation, notes, created_at, updated_at) VALUES
-    (1, 1, 1, 3, 'νερό', 'вода', 'το νερό, neuter', now() - interval '60 days', now() - interval '60 days'),
-    (2, 1, 1, 3, 'ψωμί', 'хлеб', 'το ψωμί', now() - interval '60 days', now() - interval '60 days'),
-    (3, 1, 1, 3, 'γάλα', 'молоко', E'το γάλα\nplural: τα γάλατα', now() - interval '40 days', now() - interval '40 days'),
-    (4, 1, 1, 3, 'καφές', 'кофе', 'ο καφές, acc. τον καφέ', now() - interval '30 days', now() - interval '30 days'),
-    (5, 1, 1, 3, 'τυρί', 'сыр', NULL, now() - interval '3 days', now() - interval '3 days'),
-    (6, 1, 1, 3, 'κρασί', 'вино', NULL, now() - interval '2 days', now() - interval '2 days'),
-    (7, 1, 1, NULL, 'σπίτι', 'дом', 'το σπίτι', now() - interval '50 days', now() - interval '50 days'),
-    (8, 1, 1, NULL, 'καλημέρα', 'доброе утро', NULL, now() - interval '65 days', now() - interval '65 days'),
-    (9, 1, 1, NULL, 'ευχαριστώ', 'спасибо', NULL, now() - interval '65 days', now() - interval '65 days'),
-    (10, 1, 1, NULL, 'παρακαλώ', 'пожалуйста', 'also «you''re welcome»', now() - interval '65 days', now() - interval '65 days'),
-    (11, 1, 1, 1, 'φοιτητής', 'студент', 'η φοιτήτρια — female', now() - interval '12 days', now() - interval '12 days'),
-    (12, 1, 1, NULL, 'λογαριασμός', 'счёт', 'τον λογαριασμό, παρακαλώ', now() - interval '1 day', now() - interval '1 day'),
-    (13, 1, 3, NULL, 'ταξίδι', 'путешествие', NULL, now() - interval '10 days', now() - interval '10 days'),
-    (14, 1, 3, NULL, 'αεροδρόμιο', 'аэропорт', NULL, now() - interval '10 days', now() - interval '10 days');
+INSERT INTO vocabulary (id, user_id, learning_plan_id, skill_id, term, translation, notes, hint, syllables, created_at, updated_at) VALUES
+    (1, 1, 1, 3, 'το νερό', 'вода', E'set: food & drinks\nνερό, plural τα νερά', 'You ask for it first in every taverna', '{δα,μο,να,νε,ρα,ρο}', now() - interval '60 days', now() - interval '60 days'),
+    (2, 1, 1, 3, 'το ψωμί', 'хлеб', E'set: food & drinks\nψωμ- + -ί; ο ψωμάς is the baker', 'Warm from the bakery in the morning', NULL, now() - interval '60 days', now() - interval '60 days'),
+    (3, 1, 1, 3, 'το γάλα', 'молоко', E'set: food & drinks\nplural: τα γάλατα', 'White, goes into coffee', NULL, now() - interval '40 days', now() - interval '40 days'),
+    (4, 1, 1, 3, 'ο καφές', 'кофе', E'set: food & drinks\nacc. τον καφέ', NULL, NULL, now() - interval '30 days', now() - interval '30 days'),
+    (5, 1, 1, 3, 'το τυρί', 'сыр', E'set: food & drinks\nτυρ- + -ί; the feta kind goes into τυρόπιτα', 'Feta is the most famous one here', '{λι,μι,ρι,ρο,τι,τυ}', now() - interval '3 days', now() - interval '3 days'),
+    (6, 1, 1, 3, 'το κρασί', 'вино', NULL, NULL, NULL, now() - interval '2 days', now() - interval '2 days'),
+    (7, 1, 1, NULL, 'το σπίτι', 'дом', 'το σπίτι', NULL, NULL, now() - interval '50 days', now() - interval '50 days'),
+    (8, 1, 1, NULL, 'καλημέρα', 'доброе утро', NULL, NULL, NULL, now() - interval '65 days', now() - interval '65 days'),
+    (9, 1, 1, NULL, 'ευχαριστώ', 'спасибо', NULL, NULL, NULL, now() - interval '65 days', now() - interval '65 days'),
+    (10, 1, 1, NULL, 'παρακαλώ', 'пожалуйста, не за что', 'also «you''re welcome»', NULL, NULL, now() - interval '65 days', now() - interval '65 days'),
+    (11, 1, 1, 1, 'ο φοιτητής, η φοιτήτρια', 'студент', E'set: people\nφοιτ- (to attend) + -τής', 'Goes to lectures and has exams in June', NULL, now() - interval '12 days', now() - interval '12 days'),
+    (12, 1, 1, NULL, 'ο λογαριασμός', 'счёт (в ресторане)', 'τον λογαριασμό, παρακαλώ', NULL, NULL, now() - interval '1 day', now() - interval '1 day'),
+    (13, 1, 3, NULL, 'το ταξίδι', 'путешествие', NULL, NULL, NULL, now() - interval '10 days', now() - interval '10 days'),
+    (14, 1, 3, NULL, 'το αεροδρόμιο', 'аэропорт', NULL, NULL, NULL, now() - interval '10 days', now() - interval '10 days'),
+    (15, 1, 1, NULL, 'η μητέρα, η μαμά', 'мать', E'set: family\nμητέρ- + -α; related: η μητρόπολη', 'She calls to ask if you have eaten', '{δα,μη,μι,ρα,ρο,τε,τι}', now() - interval '12 days', now() - interval '12 days'),
+    (16, 1, 1, NULL, 'ο / η ηθοποιός', 'актёр, актриса', E'set: people\nήθος (character) + ποιώ (to make)', 'Works on a stage or in films', '{η,θο,κο,ος,πη,ποι,το}', now() - interval '12 days', now() - interval '12 days'),
+    (17, 1, 1, NULL, 'ο αδελφός', 'брат', 'set: family', NULL, '{αδελφη,αδελφος,αδερφος}', now() - interval '12 days', now() - interval '12 days'),
+    (18, 1, 1, NULL, 'καλό ταξίδι', 'счастливого пути', NULL, NULL, '{καλη,καλο,ταξι,ταξιδι}', now() - interval '12 days', now() - interval '12 days');
 
--- mode: how a scored review was done; NULL while pending and for reviews older than the modes
+-- mode: planned by the agent and kept once done; NULL on reviews created before modes
 INSERT INTO vocabulary_reviews (user_id, vocabulary_id, planned_for, score, mode, reviewed_at, created_at) VALUES
     -- νερό: mastered and fresh, next review in a few days
     (1, 1, pg_temp.learning_day(-14), 5, 'flashcard', pg_temp.learning_day(-14) + interval '8 hours', now() - interval '15 days'),
     (1, 1, pg_temp.learning_day(-10), 5, 'write_translation', pg_temp.learning_day(-10) + interval '8 hours', now() - interval '15 days'),
     (1, 1, pg_temp.learning_day(-6), 5, 'pairs', pg_temp.learning_day(-6) + interval '8 hours', now() - interval '15 days'),
-    (1, 1, pg_temp.learning_day(-2), 5, 'write_term', pg_temp.learning_day(-2) + interval '8 hours', now() - interval '15 days'),
-    (1, 1, pg_temp.learning_day(4), NULL, NULL, NULL, now() - interval '2 days'),
-    -- ψωμί: mastered 51 days ago, slipping; due today
+    (1, 1, pg_temp.learning_day(-2), 5, 'spelling', pg_temp.learning_day(-2) + interval '8 hours', now() - interval '15 days'),
+    (1, 1, pg_temp.learning_day(4), NULL, 'spelling', NULL, now() - interval '2 days'),
+    -- ψωμί: mastered 51 days ago, slipping; due today, planned before modes, so shown as write_translation
     (1, 2, pg_temp.learning_day(-57), 5, NULL, now() - interval '57 days', now() - interval '58 days'),
     (1, 2, pg_temp.learning_day(-55), 5, NULL, now() - interval '55 days', now() - interval '58 days'),
     (1, 2, pg_temp.learning_day(-53), 5, NULL, now() - interval '53 days', now() - interval '58 days'),
     (1, 2, pg_temp.learning_day(-51), 5, NULL, now() - interval '51 days', now() - interval '58 days'),
     (1, 2, pg_temp.learning_day(0), NULL, NULL, NULL, now() - interval '2 days'),
-    -- γάλα: struggling; a missed review and today's one, so it is shown twice
+    -- γάλα: struggling; a missed review and today's one, so it comes twice, in its two modes
     (1, 3, pg_temp.learning_day(-12), 5, 'flashcard', pg_temp.learning_day(-12) + interval '9 hours', now() - interval '13 days'),
     (1, 3, pg_temp.learning_day(-8), 3, 'write_translation', pg_temp.learning_day(-8) + interval '9 hours', now() - interval '13 days'),
     (1, 3, pg_temp.learning_day(-4), 2, 'pairs', pg_temp.learning_day(-4) + interval '9 hours', now() - interval '13 days'),
-    (1, 3, pg_temp.learning_day(-2), NULL, NULL, NULL, now() - interval '6 days'),
-    (1, 3, pg_temp.learning_day(0), NULL, NULL, NULL, now() - interval '6 days'),
+    (1, 3, pg_temp.learning_day(-2), NULL, 'write_translation', NULL, now() - interval '6 days'),
+    (1, 3, pg_temp.learning_day(0), NULL, 'spelling', NULL, now() - interval '6 days'),
     -- καφές: a web review plus an indirect one from an exercise answer, next review tomorrow
-    (1, 4, pg_temp.learning_day(-7), 5, 'write_term', pg_temp.learning_day(-7) + interval '9 hours', now() - interval '8 days'),
+    (1, 4, pg_temp.learning_day(-7), 5, 'spelling', pg_temp.learning_day(-7) + interval '9 hours', now() - interval '8 days'),
     (1, 4, pg_temp.learning_day(-3), 4, 'exercise', pg_temp.learning_day(-3) + interval '10 hours', now() - interval '3 days'),
-    (1, 4, pg_temp.learning_day(1), NULL, NULL, NULL, now() - interval '3 days'),
-    -- τυρί: first contact today
-    (1, 5, pg_temp.learning_day(0), NULL, NULL, NULL, now() - interval '3 days'),
+    (1, 4, pg_temp.learning_day(1), NULL, 'spelling', NULL, now() - interval '3 days'),
+    -- τυρί: assembled from syllables today
+    (1, 5, pg_temp.learning_day(0), NULL, 'syllables', NULL, now() - interval '3 days'),
     -- κρασί: unscheduled, never reviewed
     -- σπίτι: good and recent, next review in a week
     (1, 7, pg_temp.learning_day(-20), 5, 'flashcard', pg_temp.learning_day(-20) + interval '8 hours', now() - interval '21 days'),
     (1, 7, pg_temp.learning_day(-12), 5, 'write_translation', pg_temp.learning_day(-12) + interval '8 hours', now() - interval '21 days'),
     (1, 7, pg_temp.learning_day(-5), 5, 'pairs', pg_temp.learning_day(-5) + interval '8 hours', now() - interval '21 days'),
-    (1, 7, pg_temp.learning_day(7), NULL, NULL, NULL, now() - interval '5 days'),
+    (1, 7, pg_temp.learning_day(7), NULL, 'write_translation', NULL, now() - interval '5 days'),
     -- καλημέρα, ευχαριστώ: fully mastered long ago, unscheduled
     (1, 8, pg_temp.learning_day(-64), 5, NULL, now() - interval '64 days', now() - interval '65 days'),
     (1, 8, pg_temp.learning_day(-60), 5, NULL, now() - interval '60 days', now() - interval '65 days'),
     (1, 8, pg_temp.learning_day(-50), 5, NULL, now() - interval '50 days', now() - interval '65 days'),
     (1, 8, pg_temp.learning_day(-30), 5, NULL, now() - interval '30 days', now() - interval '65 days'),
-    (1, 8, pg_temp.learning_day(-10), 5, 'write_term', now() - interval '10 days', now() - interval '65 days'),
+    (1, 8, pg_temp.learning_day(-10), 5, 'spelling', now() - interval '10 days', now() - interval '65 days'),
     (1, 9, pg_temp.learning_day(-64), 5, NULL, now() - interval '64 days', now() - interval '65 days'),
     (1, 9, pg_temp.learning_day(-60), 4, NULL, now() - interval '60 days', now() - interval '65 days'),
     (1, 9, pg_temp.learning_day(-40), 5, NULL, now() - interval '40 days', now() - interval '65 days'),
@@ -316,13 +320,21 @@ INSERT INTO vocabulary_reviews (user_id, vocabulary_id, planned_for, score, mode
     -- παρακαλώ: guessed wrong once, due tomorrow
     (1, 10, pg_temp.learning_day(-15), 5, 'write_translation', pg_temp.learning_day(-15) + interval '8 hours', now() - interval '16 days'),
     (1, 10, pg_temp.learning_day(-6), 1, 'pairs', pg_temp.learning_day(-6) + interval '8 hours', now() - interval '16 days'),
-    (1, 10, pg_temp.learning_day(1), NULL, NULL, NULL, now() - interval '6 days'),
-    -- λογαριασμός: first contact today, the fifth word of a pairs round
-    (1, 12, pg_temp.learning_day(0), NULL, NULL, NULL, now() - interval '1 day'),
-    -- φοιτητής: missed review two days ago
-    (1, 11, pg_temp.learning_day(-2), NULL, NULL, NULL, now() - interval '12 days'),
-    -- Greek A2 (paused)
-    (1, 13, pg_temp.learning_day(-9), 3, 'write_term', pg_temp.learning_day(-9) + interval '9 hours', now() - interval '10 days');
+    (1, 10, pg_temp.learning_day(1), NULL, 'write_translation', NULL, now() - interval '6 days'),
+    -- λογαριασμός: in today's spelling list
+    (1, 12, pg_temp.learning_day(0), NULL, 'spelling', NULL, now() - interval '1 day'),
+    -- φοιτητής: first contact, missed two days ago
+    (1, 11, pg_temp.learning_day(-2), NULL, 'flashcard', NULL, now() - interval '12 days'),
+    -- the rest of today's queue: syllables (article and stress; two articles; whole variants; a phrase) ...
+    (1, 15, pg_temp.learning_day(-1), NULL, 'syllables', NULL, now() - interval '3 days'),
+    (1, 16, pg_temp.learning_day(0), NULL, 'syllables', NULL, now() - interval '3 days'),
+    (1, 17, pg_temp.learning_day(0), NULL, 'syllables', NULL, now() - interval '3 days'),
+    (1, 18, pg_temp.learning_day(0), NULL, 'syllables', NULL, now() - interval '3 days'),
+    -- ... and the spelling list, together with γάλα and λογαριασμός
+    (1, 15, pg_temp.learning_day(0), NULL, 'spelling', NULL, now() - interval '1 day'),
+    (1, 1, pg_temp.learning_day(-1), NULL, 'spelling', NULL, now() - interval '3 days'),
+    -- Greek A2 (paused): nothing due, so /review shows its empty state
+    (1, 13, pg_temp.learning_day(-9), 3, 'spelling', pg_temp.learning_day(-9) + interval '9 hours', now() - interval '10 days');
 
 
 -- created from the preview's forms don't collide.

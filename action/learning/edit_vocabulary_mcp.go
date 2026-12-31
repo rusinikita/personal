@@ -14,18 +14,22 @@ var EditVocabularyMCPDefinition = mcp.Tool{
 
 Inputs:
 - word_id: required
-- term: (optional) not empty, unique in the plan ignoring case
+- term: (optional) not empty, unique in the plan ignoring case. If the word has syllables the new term cannot be assembled from, pass new syllables or [] in the same call
 - translation: (optional) not empty
-- notes: (optional) "" clears them
+- notes: (optional) replaces the whole text, "" clears them
+- hint: (optional) phrase without the term or its translation; "" clears it
+- syllables: (optional) replaces the set, [] clears it; see fill_vocabulary_cards
 - skill_id: (optional) a skill of the same plan; 0 clears it`,
 }
 
 type EditVocabularyInput struct {
-	WordID      int64   `json:"word_id" jsonschema:"Word ID"`
-	Term        *string `json:"term,omitempty" jsonschema:"New term"`
-	Translation *string `json:"translation,omitempty" jsonschema:"New translation"`
-	Notes       *string `json:"notes,omitempty" jsonschema:"New notes; empty string clears them"`
-	SkillID     *int64  `json:"skill_id,omitempty" jsonschema:"New skill of the same plan; 0 clears it"`
+	WordID      int64    `json:"word_id" jsonschema:"Word ID"`
+	Term        *string  `json:"term,omitempty" jsonschema:"New term"`
+	Translation *string  `json:"translation,omitempty" jsonschema:"New translation"`
+	Notes       *string  `json:"notes,omitempty" jsonschema:"New notes; empty string clears them"`
+	SkillID     *int64   `json:"skill_id,omitempty" jsonschema:"New skill of the same plan; 0 clears it"`
+	Hint        *string  `json:"hint,omitempty" jsonschema:"New hint; empty string clears it"`
+	Syllables   []string `json:"syllables,omitempty" jsonschema:"New syllable set, 2-20 items in display order; empty list clears it"`
 }
 
 type EditVocabularyOutput struct {
@@ -49,6 +53,8 @@ func EditVocabulary(ctx context.Context, _ *mcp.CallToolRequest, input EditVocab
 		Translation: input.Translation,
 		Notes:       input.Notes,
 		SkillID:     input.SkillID,
+		Hint:        input.Hint,
+		Syllables:   input.Syllables,
 	}, now)
 	if err != nil {
 		return nil, EditVocabularyOutput{}, err

@@ -176,15 +176,16 @@ type DB interface {
 	SearchVocabulary(ctx context.Context, filter domain.VocabularySearchFilter) ([]domain.VocabularyWord, error)          // one query, same read-only fields and Scores as ListVocabulary
 	FindVocabularyTerms(ctx context.Context, planID int64, userID int64, terms []string) ([]string, error)                // case-insensitive; returns terms already in the plan
 	CountDueVocabularyReviews(ctx context.Context, userID int64, planIDs []int64, dueAt time.Time) (map[int64]int, error) // per plan
-	UpdateVocabulary(ctx context.Context, word *domain.VocabularyWord) error                                              // term, translation, notes, skill
+	UpdateVocabulary(ctx context.Context, words []domain.VocabularyWord) error                                            // one transaction; term, translation, notes, skill, hint, syllables
 	DeleteVocabulary(ctx context.Context, wordID int64, userID int64) error                                               // its reviews go with it
 
 	// Vocabulary reviews
-	CreateVocabularyReviews(ctx context.Context, reviews []domain.VocabularyReview) ([]int64, error) // one transaction; pending ones from plan_vocabulary, done ones from log_vocabulary_reviews
+	CreateVocabularyReviews(ctx context.Context, reviews []domain.VocabularyReview) ([]int64, error) // one transaction; pending ones with a planned mode from plan_vocabulary
 	ListVocabularyReviews(ctx context.Context, filter domain.VocabularyReviewFilter) ([]domain.VocabularyReview, error)
-	CountVocabularyReviews(ctx context.Context, filter domain.VocabularyReviewFilter) (int, error)            // ignores Limit and Offset
-	RecordVocabularyReviews(ctx context.Context, userID int64, results []domain.VocabularyReviewResult) error // one transaction; pending only
-	DeleteVocabularyReviews(ctx context.Context, userID int64, reviewIDs []int64) error                       // one transaction; pending only
+	CountVocabularyReviews(ctx context.Context, filter domain.VocabularyReviewFilter) (int, error)                                             // ignores Limit and Offset
+	RecordVocabularyReviews(ctx context.Context, userID int64, results []domain.VocabularyReviewResult) error                                  // one transaction; pending only
+	LogVocabularyReviews(ctx context.Context, userID int64, indirect []domain.VocabularyReview, results []domain.VocabularyReviewResult) error // one transaction: creates done exercise reviews and records pending spelling ones
+	DeleteVocabularyReviews(ctx context.Context, userID int64, reviewIDs []int64) error                                                        // one transaction; pending only
 
 	// OAuth authorization server state (see docs/functions/auth-spec.md)
 

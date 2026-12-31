@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -37,22 +38,22 @@ const (
 // MasterySteps is the mastery change of each score 1-5
 var MasterySteps = map[int]int{5: 20, 4: 10, 3: 0, 2: -10, 1: -20}
 
-// FlashcardScores are the scores the web flashcard buttons post
-var FlashcardScores = []int{5, 3, 2, 1}
-
-// VocabularyReviewMode is how a review was done; NULL on pending reviews and on reviews done before modes
+// VocabularyReviewMode is how a review is planned and done; NULL on reviews created before modes
 type VocabularyReviewMode string
 
 const (
 	ReviewModeFlashcard        VocabularyReviewMode = "flashcard"
-	ReviewModePairs            VocabularyReviewMode = "pairs"
 	ReviewModeWriteTranslation VocabularyReviewMode = "write_translation"
-	ReviewModeWriteTerm        VocabularyReviewMode = "write_term"
+	ReviewModeSyllables        VocabularyReviewMode = "syllables"
+	ReviewModeSpelling         VocabularyReviewMode = "spelling"
 	ReviewModeExercise         VocabularyReviewMode = "exercise" // log_vocabulary_reviews only
+
+	// Retired, only on old reviews
+	ReviewModePairs VocabularyReviewMode = "pairs"
 )
 
-// WebReviewModes are the modes the user can pick on the plan page, in display order
-var WebReviewModes = []VocabularyReviewMode{ReviewModeFlashcard, ReviewModePairs, ReviewModeWriteTranslation, ReviewModeWriteTerm}
+// PlannedReviewModes are the modes plan_vocabulary accepts
+var PlannedReviewModes = []VocabularyReviewMode{ReviewModeFlashcard, ReviewModeWriteTranslation, ReviewModeSyllables, ReviewModeSpelling}
 
 const (
 	// MasteredThreshold is the effective mastery from which an item counts as mastered.
@@ -128,6 +129,8 @@ type VocabularyWord struct {
 	Term           string    `json:"term" db:"term"`
 	Translation    string    `json:"translation" db:"translation"`
 	Notes          *string   `json:"notes,omitempty" db:"notes"`
+	Hint           *string   `json:"hint,omitempty" db:"hint" jsonschema:"Phrase that helps recall the word, without the term or its translation"`
+	Syllables      []string  `json:"syllables,omitempty" db:"syllables" jsonschema:"Set shown in the syllables mode, in display order"`
 	CreatedAt      time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at" db:"updated_at"`
 	// Read-only, computed from vocabulary_reviews
@@ -146,13 +149,15 @@ type VocabularyReview struct {
 	VocabularyID int64                 `json:"vocabulary_id" db:"vocabulary_id"`
 	PlannedFor   time.Time             `json:"planned_for" db:"planned_for"`
 	Score        *int                  `json:"score,omitempty" db:"score" jsonschema:"1-5; empty while pending"`
-	Mode         *VocabularyReviewMode `json:"mode,omitempty" db:"mode" jsonschema:"How the review was done; empty while pending"`
+	Mode         *VocabularyReviewMode `json:"mode,omitempty" db:"mode" jsonschema:"Planned mode, kept once done; empty on reviews created before modes"`
 	ReviewedAt   *time.Time            `json:"reviewed_at,omitempty" db:"reviewed_at"`
 	CreatedAt    time.Time             `json:"created_at" db:"created_at"`
 	// Read-only, joined from vocabulary
-	Term        string  `json:"term" db:"term"`
-	Translation string  `json:"translation" db:"translation"`
-	Notes       *string `json:"notes,omitempty" db:"notes"`
+	Term        string   `json:"term" db:"term"`
+	Translation string   `json:"translation" db:"translation"`
+	Notes       *string  `json:"notes,omitempty" db:"notes"`
+	Hint        *string  `json:"-" db:"hint"`
+	Syllables   []string `json:"-" db:"syllables"`
 }
 
 // MasteryState is computed at read time, never stored; shared by skills and words
@@ -255,18 +260,12 @@ type VocabularyReviewFilter struct {
 	Offset         int
 }
 
-// VocabularyReviewResult is the outcome of one pending review done on the web
+// VocabularyReviewResult is the outcome of one pending review, done on the web or on paper
 type VocabularyReviewResult struct {
 	ReviewID   int64
 	Score      int
 	Mode       VocabularyReviewMode
 	ReviewedAt time.Time
-}
-
-// DueReviewCounts is what the plan page shows next to each mode, computed by the action from due reviews
-type DueReviewCounts struct {
-	Total     int // every due review: flashcard, write_translation, write_term
-	PairWords int // distinct words among due reviews; pairs needs 2+
 }
 
 // LearningExerciseReview is the agent's result for one answered exercise
@@ -277,76 +276,294 @@ type LearningExerciseReview struct {
 	ReviewedAt time.Time
 }
 
-// Typed answer scores, see CheckAnswer
+// Answer scores, see CheckAnswer, CheckTerm and SyllableTask.Check
 const (
 	AnswerExact  = 5
 	AnswerCase   = 4
-	AnswerAccent = 3
-	AnswerTypo   = 3
+	AnswerAlmost = 3 // one typo, or a wrong accent, stress or article
 	AnswerEmpty  = 2
 	AnswerWrong  = 1
 	// typoMinLetters is the shortest expected value a one-letter typo is forgiven in
 	typoMinLetters = 4
 )
 
-// Pairs scores: a right pick and a wrong one
+// Flashcard scores: «Remember» and «Don't remember»
 const (
-	PairRightScore = 4
-	PairWrongScore = 1
+	FlashcardRememberScore = 5
+	FlashcardForgotScore   = 2
 )
 
-var parenGroup = regexp.MustCompile(`\([^)]*\)`)
+// HintMaxScore caps the score of an answer given with the hint open
+const HintMaxScore = 3
 
-// CheckAnswer scores a typed answer against the expected value: exact 5, differing only
-// in letter case (or ё/е) 4, right letters with a missing, extra or misplaced accent 3,
-// one typo in a 4+ letter value 3, empty 2, anything else 1.
+// A word's syllable set has MinSyllables to MaxSyllables items
+const (
+	MinSyllables = 2
+	MaxSyllables = 20
+)
+
+var (
+	parenGroup      = regexp.MustCompile(`\([^)]*\)`)
+	separatorSpaces = regexp.MustCompile(`\s*([,;/\\])\s*`)
+)
+
+var (
+	// SyllableArticles are the articles the syllables mode asks for
+	SyllableArticles = []string{"ο", "η", "το"}
+	// articles are what CheckTerm treats as an article, plural ones included
+	articles = []string{"ο", "η", "το", "οι", "τα"}
+)
+
+// CheckAnswer scores a typed translation against the expected value: exact 5, differing only
+// in letter case (or ё/е) 4, one typo in a 4+ letter value 3, empty 2, anything else 1.
 // Spaces are trimmed and collapsed, text in parentheses is optional, and an expected
 // value with "," or ";" holds several variants, the best one counting.
 func CheckAnswer(answer string, expected string) int {
-	answer = collapseSpaces(answer)
+	answer = normalizeTyped(answer)
 	if answer == "" {
 		return AnswerEmpty
 	}
-	foldedAnswer := foldAnswer(answer)
 
-	best := AnswerWrong
-	for _, candidate := range answerVariants(expected) {
-		var score int
-		switch {
-		case answer == candidate:
-			score = AnswerExact
-		case foldedAnswer == foldAnswer(candidate):
-			score = AnswerCase
-		case stripAccents(foldedAnswer) == stripAccents(foldAnswer(candidate)):
-			score = AnswerAccent
-		case utf8.RuneCountInString(candidate) >= typoMinLetters && withinOneEdit([]rune(foldedAnswer), []rune(foldAnswer(candidate))):
-			score = AnswerTypo
-		default:
-			score = AnswerWrong
+	best := scoreTyped(answer, expected, "")
+	for _, form := range parenForms(expected) {
+		for _, variant := range strings.FieldsFunc(form, func(r rune) bool { return r == ',' || r == ';' }) {
+			best = max(best, scoreTyped(answer, variant, variant))
 		}
-		best = max(best, score)
 	}
 	return best
 }
 
-// answerVariants splits expected into its accepted variants, each with and without its parenthesized text.
-func answerVariants(expected string) []string {
-	var variants []string
-	for _, form := range []string{
-		parenGroup.ReplaceAllString(expected, ""),
-		strings.NewReplacer("(", "", ")", "").Replace(expected),
-	} {
-		for _, v := range strings.FieldsFunc(form, func(r rune) bool { return r == ',' || r == ';' }) {
-			if v = collapseSpaces(v); v != "" && !slices.Contains(variants, v) {
-				variants = append(variants, v)
+// CheckTerm scores a typed term the same way, plus 3 for right letters with a wrong, missing
+// or extra accent or article. Forms of the term are also separated by "/" or "\\", and bare
+// endings ("-ή") are not forms; for "ο / η ηθοποιός" either article is right.
+func CheckTerm(answer string, term string) int {
+	answer = normalizeTyped(answer)
+	if answer == "" {
+		return AnswerEmpty
+	}
+	letters := withoutArticle(stripAccents(foldAnswer(answer)))
+
+	best := scoreTyped(answer, term, "")
+	for _, form := range parenForms(term) {
+		for _, f := range termForms(form, articles) {
+			if len(f.articles) == 0 {
+				best = max(best, scoreTyped(answer, f.word, f.word))
+			}
+			for _, article := range f.articles {
+				best = max(best, scoreTyped(answer, article+" "+f.word, f.word))
+			}
+			if letters == stripAccents(foldAnswer(f.word)) {
+				best = max(best, AnswerAlmost)
 			}
 		}
 	}
-	return variants
+	return best
+}
+
+// scoreTyped scores a normalized answer against one accepted value; word is the part
+// of it that must be long enough for a typo to be forgiven.
+func scoreTyped(answer, candidate, word string) int {
+	candidate = normalizeTyped(candidate)
+	folded, foldedCandidate := foldAnswer(answer), foldAnswer(candidate)
+	switch {
+	case answer == candidate:
+		return AnswerExact
+	case folded == foldedCandidate:
+		return AnswerCase
+	case utf8.RuneCountInString(collapseSpaces(word)) >= typoMinLetters && withinOneEdit([]rune(folded), []rune(foldedCandidate)):
+		return AnswerAlmost
+	default:
+		return AnswerWrong
+	}
+}
+
+// parenForms gives s without its parenthesized text and with it.
+func parenForms(s string) []string {
+	return []string{parenGroup.ReplaceAllString(s, ""), strings.NewReplacer("(", "", ")", "").Replace(s)}
+}
+
+// termForm is one form of a term split from its accepted articles.
+type termForm struct {
+	articles []string
+	word     string
+}
+
+// termForms splits a term into its forms. Bare endings are dropped, and a bare
+// article ("ο / η ηθοποιός") is one more accepted article of the next form.
+func termForms(term string, articles []string) []termForm {
+	var forms []termForm
+	var bare []string
+	for _, part := range strings.FieldsFunc(term, func(r rune) bool { return strings.ContainsRune(`,;/\`, r) }) {
+		part = collapseSpaces(part)
+		if part == "" || strings.ContainsRune("-‑–—", []rune(part)[0]) {
+			continue
+		}
+		if slices.Contains(articles, foldAnswer(part)) {
+			bare = append(bare, part)
+			continue
+		}
+		form := termForm{articles: bare, word: part}
+		bare = nil
+		if first, rest, ok := strings.Cut(part, " "); ok && slices.Contains(articles, foldAnswer(first)) {
+			form.articles = append(form.articles, first)
+			form.word = rest
+		}
+		forms = append(forms, form)
+	}
+	if len(forms) == 0 { // the term is an article itself
+		for _, word := range bare {
+			forms = append(forms, termForm{word: word})
+		}
+	}
+	return forms
+}
+
+func withoutArticle(s string) string {
+	if first, rest, ok := strings.Cut(s, " "); ok && slices.Contains(articles, first) {
+		return rest
+	}
+	return s
+}
+
+// SyllableTask is what the syllables mode asks for a word, computed from its term and syllables
+type SyllableTask struct {
+	Articles  []string // accepted articles; empty = not asked
+	Target    string   // first form, lower case, no accents, no spaces
+	AskStress bool
+	Syllables []string // shown set in display order, no accents
+
+	stressAt int // index of the stressed letter in Target
+}
+
+// SyllableAnswer is what the user assembled
+type SyllableAnswer struct {
+	Article string
+	Picked  []int // indexes in SyllableTask.Syllables, in assembled order; empty = «Don't know»
+	Stress  *int  // position in Picked
+}
+
+// NewSyllableTask fails when the target can't be assembled from the syllables;
+// the same check validates syllables on every write
+func NewSyllableTask(term string, syllables []string) (*SyllableTask, error) {
+	if len(syllables) < MinSyllables || len(syllables) > MaxSyllables {
+		return nil, fmt.Errorf("syllables of %q must have %d-%d items", term, MinSyllables, MaxSyllables)
+	}
+
+	var forms []termForm
+	for _, form := range parenForms(term) {
+		if forms = termForms(form, SyllableArticles); len(forms) > 0 {
+			break
+		}
+	}
+	if len(forms) == 0 {
+		return nil, fmt.Errorf("%q has no word to assemble", term)
+	}
+
+	task := &SyllableTask{}
+	for _, article := range forms[0].articles {
+		task.Articles = append(task.Articles, foldAnswer(article))
+	}
+	task.Target, task.stressAt = assembledLetters(forms[0].word)
+	task.AskStress = task.stressAt >= 0 && !strings.Contains(forms[0].word, " ")
+
+	pieces := make([]string, len(syllables))
+	for i, syllable := range syllables {
+		letters, _ := assembledLetters(syllable)
+		if letters == "" {
+			return nil, fmt.Errorf("syllables of %q cannot be empty", term)
+		}
+		pieces[i] = foldSigma(letters)
+		task.Syllables = append(task.Syllables, stripAccents(strings.ToLower(collapseSpaces(syllable))))
+		if pieces[i] == foldSigma(task.Target) {
+			task.AskStress = false // a whole variant
+		}
+	}
+	if !canAssemble(foldSigma(task.Target), pieces) {
+		return nil, fmt.Errorf("%q cannot be assembled from its syllables: the set must hold every part of «%s», each used at most once", term, task.Target)
+	}
+	return task, nil
+}
+
+// Check scores the answer (5, 3, 2 or 1, see Answer check)
+func (t *SyllableTask) Check(answer SyllableAnswer) int {
+	if len(answer.Picked) == 0 {
+		return AnswerEmpty
+	}
+
+	var word strings.Builder
+	used := map[int]bool{}
+	letters, stressed := 0, false
+	for position, index := range answer.Picked {
+		if index < 0 || index >= len(t.Syllables) || used[index] {
+			return AnswerWrong
+		}
+		used[index] = true
+		piece, _ := assembledLetters(t.Syllables[index])
+		word.WriteString(piece)
+		end := letters + utf8.RuneCountInString(piece)
+		if answer.Stress != nil && *answer.Stress == position {
+			stressed = t.stressAt >= letters && t.stressAt < end
+		}
+		letters = end
+	}
+
+	switch {
+	case foldSigma(word.String()) != foldSigma(t.Target):
+		return AnswerWrong
+	case len(t.Articles) > 0 && !slices.Contains(t.Articles, answer.Article), t.AskStress && !stressed:
+		return AnswerAlmost
+	default:
+		return AnswerExact
+	}
+}
+
+// assembledLetters gives s in lower case with only its letters and digits, no accents,
+// and the index of its first accented letter, -1 when there is none.
+func assembledLetters(s string) (string, int) {
+	var letters []rune
+	accentAt := -1
+	for _, r := range norm.NFC.String(strings.ToLower(s)) {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			continue
+		}
+		if accentAt < 0 && strings.ContainsAny(norm.NFD.String(string(r)), "\u0300\u0301\u0342") {
+			accentAt = len(letters)
+		}
+		letters = append(letters, []rune(stripAccents(string(r)))...)
+	}
+	return string(letters), accentAt
+}
+
+// canAssemble reports whether target is a sequence of pieces, each used at most once.
+func canAssemble(target string, pieces []string) bool {
+	tried := map[uint32]bool{}
+	var fits func(rest string, used uint32) bool
+	fits = func(rest string, used uint32) bool {
+		if rest == "" {
+			return true
+		}
+		if tried[used] {
+			return false
+		}
+		tried[used] = true
+		for i, piece := range pieces {
+			bit := uint32(1) << i
+			if used&bit == 0 && strings.HasPrefix(rest, piece) && fits(rest[len(piece):], used|bit) {
+				return true
+			}
+		}
+		return false
+	}
+	return target != "" && fits(target, 0)
 }
 
 func collapseSpaces(s string) string {
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// normalizeTyped collapses spaces and drops those around separators.
+func normalizeTyped(s string) string {
+	return separatorSpaces.ReplaceAllString(collapseSpaces(norm.NFC.String(s)), "$1")
 }
 
 // stripAccents drops accents (Greek tonos, dialytika), keeping the breve, so й stays a letter of its own.
@@ -361,10 +578,13 @@ func stripAccents(s string) string {
 	return norm.NFC.String(b.String())
 }
 
-// foldAnswer lowercases s and treats ё as е. Accents are kept: right letters with
-// a missing or wrong accent score AnswerAccent, see CheckAnswer.
+// foldAnswer lowercases s and treats ё as е and a final ς as σ. Accents are kept, see CheckTerm.
 func foldAnswer(s string) string {
-	return strings.ReplaceAll(norm.NFC.String(strings.ToLower(s)), "ё", "е")
+	return foldSigma(strings.ReplaceAll(norm.NFC.String(strings.ToLower(s)), "ё", "е"))
+}
+
+func foldSigma(s string) string {
+	return strings.ReplaceAll(s, "ς", "σ")
 }
 
 // withinOneEdit reports whether a and b differ by at most one added, missing or changed letter.

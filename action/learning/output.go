@@ -64,16 +64,18 @@ type ExerciseResult struct {
 
 // WordResult is one vocabulary word with its computed mastery and review fields.
 type WordResult struct {
-	ID             int64  `json:"id" jsonschema:"Word ID"`
-	LearningPlanID int64  `json:"learning_plan_id" jsonschema:"Plan ID"`
-	SkillID        *int64 `json:"skill_id,omitempty" jsonschema:"Optional topic skill"`
-	Term           string `json:"term" jsonschema:"Term"`
-	Translation    string `json:"translation" jsonschema:"Translation"`
-	Notes          string `json:"notes,omitempty" jsonschema:"Notes"`
-	ReviewCount    int    `json:"review_count" jsonschema:"Scored reviews"`
-	LastReviewedAt string `json:"last_reviewed_at,omitempty" jsonschema:"Latest scored review (ISO8601)"`
-	LastScore      *int   `json:"last_score,omitempty" jsonschema:"Score of the latest review"`
-	NextPlannedFor string `json:"next_planned_for,omitempty" jsonschema:"Earliest pending review day, YYYY-MM-DD"`
+	ID             int64    `json:"id" jsonschema:"Word ID"`
+	LearningPlanID int64    `json:"learning_plan_id" jsonschema:"Plan ID"`
+	SkillID        *int64   `json:"skill_id,omitempty" jsonschema:"Optional topic skill"`
+	Term           string   `json:"term" jsonschema:"Term"`
+	Translation    string   `json:"translation" jsonschema:"Translation"`
+	Notes          string   `json:"notes,omitempty" jsonschema:"Notes"`
+	Hint           string   `json:"hint,omitempty" jsonschema:"Phrase that helps recall the word"`
+	Syllables      []string `json:"syllables,omitempty" jsonschema:"Set shown in the syllables mode, in display order"`
+	ReviewCount    int      `json:"review_count" jsonschema:"Scored reviews"`
+	LastReviewedAt string   `json:"last_reviewed_at,omitempty" jsonschema:"Latest scored review (ISO8601)"`
+	LastScore      *int     `json:"last_score,omitempty" jsonschema:"Score of the latest review"`
+	NextPlannedFor string   `json:"next_planned_for,omitempty" jsonschema:"Earliest pending review day, YYYY-MM-DD"`
 	domain.MasteryState
 }
 
@@ -85,7 +87,7 @@ type ReviewResult struct {
 	Translation  string `json:"translation" jsonschema:"Translation"`
 	PlannedFor   string `json:"planned_for" jsonschema:"Planned day, YYYY-MM-DD"`
 	Score        *int   `json:"score,omitempty" jsonschema:"1-5; empty while pending"`
-	Mode         string `json:"mode,omitempty" jsonschema:"How the review was done: flashcard, pairs, write_translation, write_term or exercise; empty while pending and for reviews done before modes"`
+	Mode         string `json:"mode,omitempty" jsonschema:"Planned mode, kept once done: flashcard, write_translation, syllables, spelling, exercise, or pairs on old reviews; empty on reviews created before modes"`
 	ReviewedAt   string `json:"reviewed_at,omitempty" jsonschema:"ISO8601; empty while pending"`
 }
 
@@ -157,6 +159,8 @@ func wordToResult(w domain.VocabularyWord) WordResult {
 		Term:           w.Term,
 		Translation:    w.Translation,
 		Notes:          deref(w.Notes),
+		Hint:           deref(w.Hint),
+		Syllables:      w.Syllables,
 		ReviewCount:    w.ReviewCount,
 		LastReviewedAt: formatTime(w.LastReviewedAt),
 		LastScore:      w.LastScore,

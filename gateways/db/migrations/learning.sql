@@ -54,6 +54,14 @@ CREATE TABLE IF NOT EXISTS vocabulary_reviews (
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- review modes; rows done before them keep mode NULL
-ALTER TABLE vocabulary_reviews ADD COLUMN IF NOT EXISTS mode VARCHAR(20)
-    CHECK (mode IN ('flashcard', 'pairs', 'write_translation', 'write_term', 'exercise'));
+-- word card, filled by the agent before the word is practiced
+ALTER TABLE vocabulary ADD COLUMN IF NOT EXISTS hint TEXT;
+ALTER TABLE vocabulary ADD COLUMN IF NOT EXISTS syllables TEXT[]; -- shown set in display order
+
+-- planned or done mode; NULL only on reviews created before modes.
+-- pairs is retired and stays for old rows
+ALTER TABLE vocabulary_reviews ADD COLUMN IF NOT EXISTS mode VARCHAR(20);
+ALTER TABLE vocabulary_reviews DROP CONSTRAINT IF EXISTS vocabulary_reviews_mode_check;
+UPDATE vocabulary_reviews SET mode = 'spelling' WHERE mode = 'write_term'; -- renamed
+ALTER TABLE vocabulary_reviews ADD CONSTRAINT vocabulary_reviews_mode_check
+    CHECK (mode IN ('flashcard', 'write_translation', 'syllables', 'spelling', 'exercise', 'pairs'));

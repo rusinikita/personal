@@ -48,10 +48,11 @@ Tools: `create_idea`, `list_ideas`, `search_ideas`, `update_idea`, `resolve_idea
 
 ## Learning
 
-Tools: `create_learning_plan`, `edit_learning_plan`, `list_learning_plans`, `get_learning_plan`, `create_skill`, `edit_skill`, `create_learning_exercises`, `edit_learning_exercise`, `submit_learning_exercise`, `review_learning_exercises`, `delete_learning_exercise`, `list_learning_exercises`, `add_vocabulary`, `edit_vocabulary`, `delete_vocabulary`, `list_vocabulary`, `search_vocabulary`, `plan_vocabulary`, `cancel_vocabulary_reviews`, `log_vocabulary_reviews`, `list_vocabulary_reviews`.
+Tools: `create_learning_plan`, `edit_learning_plan`, `list_learning_plans`, `get_learning_plan`, `create_skill`, `edit_skill`, `create_learning_exercises`, `edit_learning_exercise`, `submit_learning_exercise`, `review_learning_exercises`, `delete_learning_exercise`, `list_learning_exercises`, `add_vocabulary`, `edit_vocabulary`, `fill_vocabulary_cards`, `delete_vocabulary`, `list_vocabulary`, `search_vocabulary`, `plan_vocabulary`, `cancel_vocabulary_reviews`, `log_vocabulary_reviews`, `list_vocabulary_reviews`.
 
-- Daily exercises in chat: `list_learning_exercises` (states [planned], `due_only`) → give one, then `submit_learning_exercise` with the answer word for word (a photo of handwriting: the recognized text, mistakes included). Word reviews happen on the web as flashcards, never in chat.
-- Weekly cycle: `get_learning_plan` first; analyze with `list_learning_exercises` (states [answered]) → `review_learning_exercises`, and `log_vocabulary_reviews` for words used in the answers; plan with `create_learning_exercises` and `plan_vocabulary` (candidates from `list_vocabulary` with `max_mastery: 79` or `unscheduled`). Mastery and uncertainty rules are in `docs/functions/learning-spec.md`.
+- Daily exercises in chat: `list_learning_exercises` (states [planned], `due_only`) → give one, then `submit_learning_exercise` with the answer word for word (a photo of handwriting: the recognized text, mistakes included). Word reviews happen on the web («Learn words» on the plan page), in the mode planned for each.
+- Words written on paper: only `spelling` reviews can be done outside the web. The user sends a photo → find the due ones with `list_vocabulary_reviews` (`pending: true`), then score them with `log_vocabulary_reviews` (`review_id`).
+- Weekly cycle: `get_learning_plan` first; analyze with `list_learning_exercises` (states [answered]) → `review_learning_exercises`, and `log_vocabulary_reviews` (`word_id`) for words used in the answers; plan with `create_learning_exercises`, then for words (candidates from `list_vocabulary` with `max_mastery: 79` or `unscheduled`) `fill_vocabulary_cards` where hint, breakdown or syllables are missing, and `plan_vocabulary` with a date and a mode for each review: `flashcard` → `write_translation` → `syllables` → `spelling`. Mastery and uncertainty rules are in `docs/functions/learning-spec.md`.
 
 ## Docs
 
