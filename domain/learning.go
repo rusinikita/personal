@@ -280,14 +280,14 @@ type LearningExerciseReview struct {
 const (
 	AnswerExact  = 5
 	AnswerCase   = 4
-	AnswerAlmost = 3 // one typo, or a wrong accent, stress or article
+	AnswerAlmost = 3 // one typo, right by ear, or a wrong accent, stress or article
 	AnswerEmpty  = 2
 	AnswerWrong  = 1
 	// typoMinLetters is the shortest expected value a one-letter typo is forgiven in
 	typoMinLetters = 4
 )
 
-// Flashcard scores: «Remember» and «Don't remember»
+// Flashcard scores: «Remembered» and «Didn't remember»
 const (
 	FlashcardRememberScore = 5
 	FlashcardForgotScore   = 2
@@ -333,15 +333,15 @@ func CheckAnswer(answer string, expected string) int {
 	return best
 }
 
-// CheckTerm scores a typed term the same way, plus 3 for right letters with a wrong, missing
-// or extra accent or article. Forms of the term are also separated by "/" or "\\", and bare
+// CheckTerm scores a typed term the same way, plus 3 for a word right by ear (see byEar),
+// whatever its accent and article. Forms of the term are also separated by "/" or "\\", and bare
 // endings ("-ή") are not forms; for "ο / η ηθοποιός" either article is right.
 func CheckTerm(answer string, term string) int {
 	answer = normalizeTyped(answer)
 	if answer == "" {
 		return AnswerEmpty
 	}
-	letters := withoutArticle(stripAccents(foldAnswer(answer)))
+	sound := byEar(withoutArticle(stripAccents(foldAnswer(answer))))
 
 	best := scoreTyped(answer, term, "")
 	for _, form := range parenForms(term) {
@@ -352,7 +352,7 @@ func CheckTerm(answer string, term string) int {
 			for _, article := range f.articles {
 				best = max(best, scoreTyped(answer, article+" "+f.word, f.word))
 			}
-			if letters == stripAccents(foldAnswer(f.word)) {
+			if sound == byEar(stripAccents(foldAnswer(f.word))) {
 				best = max(best, AnswerAlmost)
 			}
 		}
@@ -507,14 +507,38 @@ func (t *SyllableTask) Check(answer SyllableAnswer) int {
 		letters = end
 	}
 
+	assembled, target := foldSigma(word.String()), foldSigma(t.Target)
 	switch {
-	case foldSigma(word.String()) != foldSigma(t.Target):
+	case byEar(assembled) != byEar(target):
 		return AnswerWrong
+	case assembled != target:
+		return AnswerAlmost
 	case len(t.Articles) > 0 && !slices.Contains(t.Articles, answer.Article), t.AskStress && !stressed:
 		return AnswerAlmost
 	default:
 		return AnswerExact
 	}
+}
+
+// Text shows what the user assembled: the article, then the syllables separated by "·", with
+// "´" before the marked one.
+func (t *SyllableTask) Text(answer SyllableAnswer) string {
+	var parts []string
+	for position, index := range answer.Picked {
+		if index < 0 || index >= len(t.Syllables) {
+			continue
+		}
+		part := t.Syllables[index]
+		if t.AskStress && answer.Stress != nil && *answer.Stress == position {
+			part = "´" + part
+		}
+		parts = append(parts, part)
+	}
+	word := strings.Join(parts, "·")
+	if len(t.Articles) > 0 && answer.Article != "" {
+		return answer.Article + " " + word
+	}
+	return word
 }
 
 // assembledLetters gives s in lower case with only its letters and digits, no accents,
@@ -581,6 +605,20 @@ func stripAccents(s string) string {
 // foldAnswer lowercases s and treats ё as е and a final ς as σ. Accents are kept, see CheckTerm.
 func foldAnswer(s string) string {
 	return foldSigma(strings.ReplaceAll(norm.NFC.String(strings.ToLower(s)), "ё", "е"))
+}
+
+// oneSound replaces Greek letters of one sound with one of them. The pairs with their own
+// sound come first, so their υ is kept.
+var oneSound = strings.NewReplacer(
+	"ου", "ου", "αυ", "αυ", "ευ", "ευ", "ηυ", "ηυ",
+	"ει", "ι", "οι", "ι", "υι", "ι", "αι", "ε",
+	"η", "ι", "υ", "ι", "ω", "ο",
+)
+
+// byEar folds a lower case word without accents to how it sounds, so words that differ
+// only in spelling (βλεπο, βλεπω) become equal.
+func byEar(s string) string {
+	return oneSound.Replace(s)
 }
 
 func foldSigma(s string) string {
