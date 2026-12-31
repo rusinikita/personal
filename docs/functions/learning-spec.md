@@ -15,7 +15,7 @@ Entities:
 - **Learning plan**: the course or track being followed, e.g. "Greek A1", with a status.
 - **Skill**: a topic inside a plan, e.g. "present tense", "pods & deployments".
 - **Learning exercise**: one exercise from creation to review. Created ahead with its full text, its optional kind and the day it is planned for. It then gets the user's answer, and later the agent's score (1-5) and note. A task with several sentences is one entry with one score. Kind is free text, e.g. "put into the correct form", "choose the ending", "translate RU→EL", "kubectl". Reviewing a skill means planning another exercise for it, so skills have no dates of their own.
-- **Vocabulary word**: a term with its translation, and a card the agent fills before the word is practiced: a hint phrase, a breakdown of the word in the notes, and the ordered set of syllables for the `syllables` mode.
+- **Vocabulary word**: a term with its translation, and a card the agent fills before the word is practiced: a two-part hint, a breakdown of the word in the notes, and the ordered set of syllables for the `syllables` mode.
 - **Vocabulary review**: one check of a word with a score 1-5, the same scale as exercises. It is either planned on a day with a mode and done on the web or on paper, or logged by the agent after the fact when the word showed up in an exercise answer. A done review keeps its mode; what the user typed or assembled is not stored. Reviews are never overwritten, so they form the word's full history. A review without a score is pending.
 
 **Review modes.** The agent sets the mode of every review when planning it; the user never picks one. Due reviews form one queue per plan, opened by a single «Learn words» button: earliest first, one review per page, then the `spelling` ones at the end, up to 10 words on one page.
@@ -36,7 +36,18 @@ Fill-the-gap practice is not a review mode: the agent writes it as a learning ex
 
 **Word card.** Term, translation, hint, notes and a «Next» button. The page stops on it after every `flashcard` answer, and after a score of 1 or 2 in the other web modes, so a word the user doesn't know is studied instead of skipped. After a score of 3-5 the next review opens right away, with the result of the previous one (expected answer and score) on top. After a `spelling` list the page shows the results of all its words, with the word card for scores 1 and 2, and «Next». Hint and notes are left out when empty. Notes hold the breakdown of the word (root, ending, related words) under the line with the set the word came from; the agent picks new words by that line, so it stays when the breakdown is added.
 
-**Hint.** A phrase that helps recall the word without containing the term or its translation. It is a field of its own because it is shown before the answer, while notes can give the answer away. Every mode except `flashcard` has a «Hint» button for a word that has one; an answer given with the hint open scores at most 3.
+**Hint.** One line that helps recall the word before the answer in any mode. It has two parts in a fixed order, separated by ` · `, each up to 10 words:
+
+1. **Meaning**, for `write_translation`, where the term is shown and its meaning is missing: a situation or description in the language of the translation, without the translation or words of the same root
+2. **Form**, for `syllables` and `spelling`, where the translation is shown and the term is missing: the first letter or two (a letter pair read as one sound counts as one), then what the term sounds like or is related to, never the whole term. Without a natural likeness only the letters stay
+
+| Word | Hint |
+|---|---|
+| ο κήπος, сад | Место у дома, где растут деревья и цветы · κή-, звучит как начало «кипарис» |
+| κλείνω, закрывать | Делаю это с дверью, когда ухожу · κλ-, похоже на «клин» |
+| τους, их | Дом принадлежит Марии и Никосу · τ-, как του, но про нескольких |
+
+The whole line is always shown: the part for the other direction repeats what is already on the page, so it gives nothing away. The agent follows this rule from the tool description, the app doesn't check it. The hint is a field of its own because it is shown before the answer, while notes can give the answer away. Every mode except `flashcard` has a «Hint» button for a word that has one; an answer given with the hint open scores at most 3.
 
 **Syllables.** Each word stores the exact set to show, in display order. The default the agent follows is the word's own syllables plus 4 extra ones (similar in sound or from other words), sorted alphabetically. The agent decides per word: a short word can be split into letter pairs or letters, a phrase into words, or the set can hold whole variants to pick one from.
 
@@ -161,7 +172,7 @@ erDiagram
         varchar term
         varchar translation
         text notes "nullable"
-        text hint "nullable, phrase without the term or translation"
+        text hint "nullable, meaning and form parts"
         text_array syllables "nullable, set to show in display order"
         timestamp created_at
         timestamp updated_at
@@ -404,7 +415,7 @@ type VocabularyWord struct {
     Term           string    `json:"term" db:"term"`
     Translation    string    `json:"translation" db:"translation"`
     Notes          *string   `json:"notes,omitempty" db:"notes"`
-    Hint           *string   `json:"hint,omitempty" db:"hint" jsonschema:"Phrase that helps recall the word, without the term or its translation"`
+    Hint           *string   `json:"hint,omitempty" db:"hint" jsonschema:"One line «meaning · form» that helps recall the word, without the term or its translation"`
     Syllables      []string  `json:"syllables,omitempty" db:"syllables" jsonschema:"Set shown in the syllables mode, in display order"`
     CreatedAt      time.Time `json:"created_at" db:"created_at"`
     UpdatedAt      time.Time `json:"updated_at" db:"updated_at"`
@@ -692,7 +703,7 @@ Deletes the word and its reviews through the same repository call as `delete_voc
 - **Debuff factor**: 0.5, the share of mastery lost at 100% uncertainty
 - **Flashcard scores**: «Remember» 5, «Don't remember» 2
 - **Syllables scores**: all right 5, wrong article or stress 3, «Don't know» 2, wrong word 1
-- **Hint**: score capped at 3
+- **Hint**: two parts separated by ` · `; score capped at 3
 - **Word card**: shown after every `flashcard` answer and after scores 1-2
 - **Syllable set**: 2-20 items; default is the word's syllables plus 4
 - **Typed answer scores**: exact 5, case or ё/е 4, one typo 3, accent or article mistake in a term 3, «Don't know» 2, wrong 1
@@ -773,14 +784,14 @@ Deletes the word and its reviews through the same repository call as `delete_voc
   - Document «Греческий A1 — инструкция»:
     - Doing exercises: at the start of each session the agent looks at fresh review results and corrects the planned modes of failed words; it scores the due `spelling` words from a photo when the user wrote them on paper; the reminder about words points to «Learn words»
     - Planning the week: the agent chooses a mode for every review by the ladder `flashcard` → `write_translation` → `syllables` → `spelling` (score 4-5 one step up, 3 the same step, 1-2 one step back); a new word gets the whole ladder on days 0, +1, +3, +7; words already in progress start from the step their history shows
-    - New section on word cards: fill the card before planning a word, what makes a good hint, how to add the breakdown to notes without losing the set line, how to choose the syllable set and when to use letter pairs, letters or whole variants
+    - New section on word cards: fill the card before planning a word, how to write a two-part hint (meaning · form), how to add the breakdown to notes without losing the set line, how to choose the syllable set and when to use letter pairs, letters or whole variants
     - Creating exercises: words added on the way get a card and planned modes like any other word
   - Document «Греческий A1 — план»: the part on introducing words mentions cards and the ladder instead of plain repetitions
   - `transport/mcp/instructions.md`, Learning: new tool, planned modes, and word reviews are no longer only web flashcards, since `spelling` can be done on paper and scored in chat
 
 ## Changelog
 
-- **31-12-26** — «Learn words»: the agent plans the mode of every review and the user opens one queue; new mode `syllables`; `flashcard` becomes the first contact with a word, with two buttons; `write_term` renamed to `spelling`, shows up to 10 words at once and can be done on paper, scored by the agent; pairs retired, their history kept; word card (new `hint` and `syllables`, breakdown in notes) filled by the agent, shown after `flashcard` and after a miss; hint button caps the score at 3 (Overview, ERD, C4, DDL, Domain Models, Repository, vocabulary and review MCP tools with new `fill_vocabulary_cards`, plan, review and word pages, Configuration, E2E Tests, Follow-ups)
+- **31-12-26** — «Learn words»: the agent plans the mode of every review and the user opens one queue; new mode `syllables`; `flashcard` becomes the first contact with a word, with two buttons; `write_term` renamed to `spelling`, shows up to 10 words at once and can be done on paper, scored by the agent; pairs retired, their history kept; word card (new `hint` and `syllables`, breakdown in notes) filled by the agent, shown after `flashcard` and after a miss; hint button caps the score at 3, a hint has a meaning part and a form part so it helps in both directions (Overview, ERD, C4, DDL, Domain Models, Repository, vocabulary and review MCP tools with new `fill_vocabulary_cards`, plan, review and word pages, Configuration, E2E Tests, Follow-ups)
 - **19-12-26** — achievements removed: Overview no longer mentions them (Overview)
 - **18-11-26** — pairs: an inline script disables a picked translation in the other dropdowns and marks it «✓ », the only client-side JS of the subdomain (`GET /web/learning/:id/review/:mode`, E2E Tests)
 - **18-11-26** — Greek accents are checked: right letters with a missing, extra or misplaced accent score 3, not 4 (Answer check, Configuration, E2E Tests)

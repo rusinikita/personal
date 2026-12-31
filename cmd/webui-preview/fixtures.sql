@@ -256,22 +256,22 @@ INSERT INTO learning_exercises (user_id, skill_id, kind, content, planned_for, a
     (1, 6, 'kubectl', 'Expose the nginx deployment on port 80 inside the cluster and curl it from another pod.', pg_temp.learning_day(3), NULL, NULL, NULL, NULL, NULL, now() - interval '2 days');
 
 INSERT INTO vocabulary (id, user_id, learning_plan_id, skill_id, term, translation, notes, hint, syllables, created_at, updated_at) VALUES
-    (1, 1, 1, 3, 'το νερό', 'вода', E'set: food & drinks\nνερό, plural τα νερά', 'You ask for it first in every taverna', '{δα,μο,να,νε,ρα,ρο}', now() - interval '60 days', now() - interval '60 days'),
-    (2, 1, 1, 3, 'το ψωμί', 'хлеб', E'set: food & drinks\nψωμ- + -ί; ο ψωμάς is the baker', 'Warm from the bakery in the morning', NULL, now() - interval '60 days', now() - interval '60 days'),
-    (3, 1, 1, 3, 'το γάλα', 'молоко', E'set: food & drinks\nplural: τα γάλατα', 'White, goes into coffee', NULL, now() - interval '40 days', now() - interval '40 days'),
+    (1, 1, 1, 3, 'το νερό', 'вода', E'set: food & drinks\nνερό, plural τα νερά', 'Просят первой в любой таверне · νε-, похоже на «Нерон»', '{δα,μο,να,νε,ρα,ρο}', now() - interval '60 days', now() - interval '60 days'),
+    (2, 1, 1, 3, 'το ψωμί', 'хлеб', E'set: food & drinks\nψωμ- + -ί; ο ψωμάς is the baker', 'Тёплый из пекарни по утрам · ψω-, начало как «псовый»', NULL, now() - interval '60 days', now() - interval '60 days'),
+    (3, 1, 1, 3, 'το γάλα', 'молоко', E'set: food & drinks\nplural: τα γάλατα', 'Белое, добавляют в кофе · γά-, похоже на «галактика»', NULL, now() - interval '40 days', now() - interval '40 days'),
     (4, 1, 1, 3, 'ο καφές', 'кофе', E'set: food & drinks\nacc. τον καφέ', NULL, NULL, now() - interval '30 days', now() - interval '30 days'),
-    (5, 1, 1, 3, 'το τυρί', 'сыр', E'set: food & drinks\nτυρ- + -ί; the feta kind goes into τυρόπιτα', 'Feta is the most famous one here', '{λι,μι,ρι,ρο,τι,τυ}', now() - interval '3 days', now() - interval '3 days'),
+    (5, 1, 1, 3, 'το τυρί', 'сыр', E'set: food & drinks\nτυρ- + -ί; the feta kind goes into τυρόπιτα', 'Самый известный здесь — фета · τυ-, похоже на «тир»', '{λι,μι,ρι,ρο,τι,τυ}', now() - interval '3 days', now() - interval '3 days'),
     (6, 1, 1, 3, 'το κρασί', 'вино', NULL, NULL, NULL, now() - interval '2 days', now() - interval '2 days'),
     (7, 1, 1, NULL, 'το σπίτι', 'дом', 'το σπίτι', NULL, NULL, now() - interval '50 days', now() - interval '50 days'),
     (8, 1, 1, NULL, 'καλημέρα', 'доброе утро', NULL, NULL, NULL, now() - interval '65 days', now() - interval '65 days'),
     (9, 1, 1, NULL, 'ευχαριστώ', 'спасибо', NULL, NULL, NULL, now() - interval '65 days', now() - interval '65 days'),
     (10, 1, 1, NULL, 'παρακαλώ', 'пожалуйста, не за что', 'also «you''re welcome»', NULL, NULL, now() - interval '65 days', now() - interval '65 days'),
-    (11, 1, 1, 1, 'ο φοιτητής, η φοιτήτρια', 'студент', E'set: people\nφοιτ- (to attend) + -τής', 'Goes to lectures and has exams in June', NULL, now() - interval '12 days', now() - interval '12 days'),
+    (11, 1, 1, 1, 'ο φοιτητής, η φοιτήτρια', 'студент', E'set: people\nφοιτ- (to attend) + -τής', 'Ходит на лекции и сдаёт экзамены в июне · φοι-, начало как «фитиль»', NULL, now() - interval '12 days', now() - interval '12 days'),
     (12, 1, 1, NULL, 'ο λογαριασμός', 'счёт (в ресторане)', 'τον λογαριασμό, παρακαλώ', NULL, NULL, now() - interval '1 day', now() - interval '1 day'),
     (13, 1, 3, NULL, 'το ταξίδι', 'путешествие', NULL, NULL, NULL, now() - interval '10 days', now() - interval '10 days'),
     (14, 1, 3, NULL, 'το αεροδρόμιο', 'аэропорт', NULL, NULL, NULL, now() - interval '10 days', now() - interval '10 days'),
-    (15, 1, 1, NULL, 'η μητέρα, η μαμά', 'мать', E'set: family\nμητέρ- + -α; related: η μητρόπολη', 'She calls to ask if you have eaten', '{δα,μη,μι,ρα,ρο,τε,τι}', now() - interval '12 days', now() - interval '12 days'),
-    (16, 1, 1, NULL, 'ο / η ηθοποιός', 'актёр, актриса', E'set: people\nήθος (character) + ποιώ (to make)', 'Works on a stage or in films', '{η,θο,κο,ος,πη,ποι,το}', now() - interval '12 days', now() - interval '12 days'),
+    (15, 1, 1, NULL, 'η μητέρα, η μαμά', 'мать', E'set: family\nμητέρ- + -α; related: η μητρόπολη', 'Звонит узнать, поел ли ты · μη-, начало как «Митя»', '{δα,μη,μι,ρα,ρο,τε,τι}', now() - interval '12 days', now() - interval '12 days'),
+    (16, 1, 1, NULL, 'ο / η ηθοποιός', 'актёр, актриса', E'set: people\nήθος (character) + ποιώ (to make)', 'Работает на сцене или в кино · ηθ-, тот же корень, что в «этос»', '{η,θο,κο,ος,πη,ποι,το}', now() - interval '12 days', now() - interval '12 days'),
     (17, 1, 1, NULL, 'ο αδελφός', 'брат', 'set: family', NULL, '{αδελφη,αδελφος,αδερφος}', now() - interval '12 days', now() - interval '12 days'),
     (18, 1, 1, NULL, 'καλό ταξίδι', 'счастливого пути', NULL, NULL, '{καλη,καλο,ταξι,ταξιδι}', now() - interval '12 days', now() - interval '12 days');
 

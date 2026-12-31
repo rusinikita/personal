@@ -70,7 +70,7 @@ type WordResult struct {
 	Term           string   `json:"term" jsonschema:"Term"`
 	Translation    string   `json:"translation" jsonschema:"Translation"`
 	Notes          string   `json:"notes,omitempty" jsonschema:"Notes"`
-	Hint           string   `json:"hint,omitempty" jsonschema:"Phrase that helps recall the word"`
+	Hint           string   `json:"hint,omitempty" jsonschema:"One line «meaning · form» that helps recall the word"`
 	Syllables      []string `json:"syllables,omitempty" jsonschema:"Set shown in the syllables mode, in display order"`
 	ReviewCount    int      `json:"review_count" jsonschema:"Scored reviews"`
 	LastReviewedAt string   `json:"last_reviewed_at,omitempty" jsonschema:"Latest scored review (ISO8601)"`

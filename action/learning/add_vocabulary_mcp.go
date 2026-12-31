@@ -23,7 +23,7 @@ type WordInput struct {
 	Translation string   `json:"translation" jsonschema:"Translation"`
 	Notes       *string  `json:"notes,omitempty" jsonschema:"Notes"`
 	SkillID     *int64   `json:"skill_id,omitempty" jsonschema:"Optional topic skill of the same plan"`
-	Hint        *string  `json:"hint,omitempty" jsonschema:"Phrase that helps recall the word, without the term or its translation"`
+	Hint        *string  `json:"hint,omitempty" jsonschema:"One line «meaning · form» that helps recall the word, without the term or its translation"`
 	Syllables   []string `json:"syllables,omitempty" jsonschema:"2-20 items for the syllables mode, in display order, no accents"`
 }
 

@@ -129,7 +129,7 @@ type VocabularyWord struct {
 	Term           string    `json:"term" db:"term"`
 	Translation    string    `json:"translation" db:"translation"`
 	Notes          *string   `json:"notes,omitempty" db:"notes"`
-	Hint           *string   `json:"hint,omitempty" db:"hint" jsonschema:"Phrase that helps recall the word, without the term or its translation"`
+	Hint           *string   `json:"hint,omitempty" db:"hint" jsonschema:"One line «meaning · form» that helps recall the word, without the term or its translation"`
 	Syllables      []string  `json:"syllables,omitempty" db:"syllables" jsonschema:"Set shown in the syllables mode, in display order"`
 	CreatedAt      time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at" db:"updated_at"`

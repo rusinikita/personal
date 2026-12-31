@@ -16,9 +16,16 @@ var FillVocabularyCardsMCPDefinition = mcp.Tool{
 	Description: `Fill the cards of 1-50 words before planning their reviews with plan_vocabulary. Only the provided fields change. All or nothing: an unknown or repeated word, an entry with no fields, or syllables the word cannot be assembled from fail the whole call.
 
 Each entry has word_id and any of:
-- hint: a phrase that helps recall the word, shown on request before the answer. It must NOT contain the term or its translation. "" clears it
+- hint: one line of two parts, see Hint below. "" clears it
 - notes: breakdown of the word (root, ending, related words), shown only after the answer. Replaces the WHOLE text: read the current notes with list_vocabulary first and keep their first line, the one naming the set the word came from, then add the breakdown under it. "" clears them
 - syllables: the exact set shown in the syllables mode, 2-20 items in display order. [] clears it
+
+Hint: the whole line is shown on request before the answer, in every mode but flashcard, so one part must help in each direction and none may give the answer away. Two parts in this order, separated by " · ", each up to 10 words:
+1. Meaning, for when the term is shown: a situation or description in the language of the translation, without the translation or words of the same root
+2. Form, for when the translation is shown: the first letter or two of the term with a dash (a letter pair read as one sound counts as one), then what it sounds like or is related to, never the whole term. No natural likeness → only the first letters
+- ο κήπος, сад → Место у дома, где растут деревья и цветы · κή-, звучит как начало «кипарис»
+- κλείνω, закрывать → Делаю это с дверью, когда ухожу · κλ-, похоже на «клин»
+- τους, их → Дом принадлежит Марии и Никосу · τ-, как του, но про нескольких
 
 Syllables:
 - Default: the word's own syllables plus 4 extra ones (similar in sound or from other words), all sorted alphabetically, lower case, without accents. E.g. η μητέρα → 3 own + 4 extra: ["δα", "μη", "μι", "ρα", "ρο", "τε", "τι"]
@@ -29,7 +36,7 @@ Syllables:
 
 type VocabularyCardEntry struct {
 	WordID    int64    `json:"word_id" jsonschema:"Word ID"`
-	Hint      *string  `json:"hint,omitempty" jsonschema:"Phrase that helps recall the word, without the term or its translation; empty string clears it"`
+	Hint      *string  `json:"hint,omitempty" jsonschema:"One line «meaning · form» that helps recall the word, without the term or its translation; empty string clears it"`
 	Notes     *string  `json:"notes,omitempty" jsonschema:"New full text of the notes: keep the first line with the set name, add the breakdown under it; empty string clears them"`
 	Syllables []string `json:"syllables,omitempty" jsonschema:"2-20 items in display order, no accents; empty list clears the set"`
 }

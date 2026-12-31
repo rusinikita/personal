@@ -17,7 +17,7 @@ Inputs:
 - term: (optional) not empty, unique in the plan ignoring case. If the word has syllables the new term cannot be assembled from, pass new syllables or [] in the same call
 - translation: (optional) not empty
 - notes: (optional) replaces the whole text, "" clears them
-- hint: (optional) phrase without the term or its translation; "" clears it
+- hint: (optional) one line «meaning · form», see fill_vocabulary_cards for the rule; "" clears it
 - syllables: (optional) replaces the set, [] clears it; see fill_vocabulary_cards
 - skill_id: (optional) a skill of the same plan; 0 clears it`,
 }
