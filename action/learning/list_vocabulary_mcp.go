@@ -17,11 +17,12 @@ var ListVocabularyMCPDefinition = mcp.Tool{
 		IdempotentHint: true,
 		Title:          "List a plan's words",
 	},
-	Description: `List a plan's words with mastery, uncertainty, debuff, effective_mastery and review fields (scored review count, last review and its score, next planned day).
+	Description: `List a plan's words with notes, hint, syllables, mastery, uncertainty, debuff, effective_mastery and review fields (scored review count, last review and its score, next planned day).
 Least recently reviewed first, never reviewed on top.
 
 Use this tool when:
 - Weekly planning: max_mastery 79 for words not mastered or slipping; unscheduled true for words with no pending review
+- Before fill_vocabulary_cards: see which words lack a hint or syllables, and the current notes to keep their first line
 
 Parameters:
 - learning_plan_id: required

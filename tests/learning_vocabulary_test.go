@@ -1,6 +1,6 @@
 package tests
 
-// Covers add_vocabulary, edit_vocabulary, delete_vocabulary,
+// Covers add_vocabulary, edit_vocabulary, fill_vocabulary_cards, delete_vocabulary,
 // list_vocabulary, search_vocabulary, word mastery and the uncertainty
 // debuff from docs/functions/learning-spec.md.
 
@@ -56,6 +56,16 @@ func (s *IntegrationTestSuite) TestAddVocabulary() {
 		assert.Empty(s.T(), s.wordReviews(ctx, out.Words[0].ID))
 	})
 
+	s.Run("with a card", func() {
+		_, out, err := learning.AddVocabulary(ctx, nil, learning.AddVocabularyInput{LearningPlanID: planID, Words: []learning.WordInput{
+			{Term: "το τυρί", Translation: "cheese", Hint: util.Ptr("goes on a pizza"), Syllables: []string{"ρι", "ρο", " τυ "}},
+		}})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), "goes on a pizza", out.Words[0].Hint)
+		assert.Equal(s.T(), []string{"ρι", "ρο", "τυ"}, out.Words[0].Syllables)
+		assert.Equal(s.T(), []string{"ρι", "ρο", "τυ"}, s.learningWord(ctx, out.Words[0].ID).Syllables)
+	})
+
 	s.Run("same term in another plan succeeds", func() {
 		_, _, err := learning.AddVocabulary(ctx, nil, learning.AddVocabularyInput{LearningPlanID: otherPlan, Words: []learning.WordInput{{Term: "νερό", Translation: "water"}}})
 		require.NoError(s.T(), err)
@@ -73,6 +83,7 @@ func (s *IntegrationTestSuite) TestAddVocabulary() {
 		{name: "term already in the plan, other case", input: learning.AddVocabularyInput{LearningPlanID: planID, Words: []learning.WordInput{{Term: "γάλα", Translation: "milk"}, {Term: "ΝΕΡΌ", Translation: "water"}}}, wantErr: "terms already in the plan: νερό"},
 		{name: "term repeated in the call", input: learning.AddVocabularyInput{LearningPlanID: planID, Words: []learning.WordInput{{Term: "γάλα", Translation: "milk"}, {Term: "Γάλα", Translation: "milk"}}}, wantErr: "repeated in the call: Γάλα"},
 		{name: "skill of another plan", input: learning.AddVocabularyInput{LearningPlanID: planID, Words: []learning.WordInput{{Term: "γάλα", Translation: "milk", SkillID: &otherPlanSkill}}}, wantErr: "not found in this plan"},
+		{name: "syllables that don't assemble", input: learning.AddVocabularyInput{LearningPlanID: planID, Words: []learning.WordInput{{Term: "καφές", Translation: "coffee"}, {Term: "γάλα", Translation: "milk", Syllables: []string{"γα", "μα"}}}}, wantErr: "cannot be assembled"},
 		{name: "empty term", input: learning.AddVocabularyInput{LearningPlanID: planID, Words: []learning.WordInput{{Term: " ", Translation: "milk"}}}, wantErr: "term is required"},
 		{name: "empty translation", input: learning.AddVocabularyInput{LearningPlanID: planID, Words: []learning.WordInput{{Term: "γάλα", Translation: ""}}}, wantErr: "translation is required"},
 		{name: "no words", input: learning.AddVocabularyInput{LearningPlanID: planID}, wantErr: "1-50"},
@@ -127,6 +138,40 @@ func (s *IntegrationTestSuite) TestEditVocabulary() {
 		assert.Nil(s.T(), stored.SkillID)
 	})
 
+	s.Run("hint and syllables alone, then cleared", func() {
+		_, out, err := learning.EditVocabulary(ctx, nil, learning.EditVocabularyInput{WordID: word, Hint: util.Ptr("you drink it")})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), "you drink it", out.Word.Hint)
+		assert.Equal(s.T(), "νερό", out.Word.Term)
+		_, out, err = learning.EditVocabulary(ctx, nil, learning.EditVocabularyInput{WordID: word, Syllables: []string{"ρο", "νε"}})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), []string{"ρο", "νε"}, out.Word.Syllables)
+		assert.Equal(s.T(), "you drink it", out.Word.Hint)
+
+		_, _, err = learning.EditVocabulary(ctx, nil, learning.EditVocabularyInput{WordID: word, Hint: util.Ptr(""), Syllables: []string{}})
+		require.NoError(s.T(), err)
+		stored := s.learningWord(ctx, word)
+		assert.Nil(s.T(), stored.Hint)
+		assert.Nil(s.T(), stored.Syllables)
+	})
+
+	s.Run("a new term needs syllables it assembles from", func() {
+		milk := s.seedWord(ctx, planID, "γάλα", "milk")
+		s.seedCard(ctx, milk, "", "", "γα", "λα")
+
+		_, _, err := learning.EditVocabulary(ctx, nil, learning.EditVocabularyInput{WordID: milk, Term: util.Ptr("τυρί")})
+		require.ErrorContains(s.T(), err, "cannot be assembled")
+		assert.Equal(s.T(), "γάλα", s.learningWord(ctx, milk).Term)
+
+		_, out, err := learning.EditVocabulary(ctx, nil, learning.EditVocabularyInput{WordID: milk, Term: util.Ptr("τυρί"), Syllables: []string{"ρι", "τυ"}})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), "τυρί", out.Word.Term)
+
+		_, out, err = learning.EditVocabulary(ctx, nil, learning.EditVocabularyInput{WordID: milk, Term: util.Ptr("καφές"), Syllables: []string{}})
+		require.NoError(s.T(), err)
+		assert.Empty(s.T(), out.Word.Syllables)
+	})
+
 	s.Run("reviews unchanged", func() {
 		reviews := s.wordReviews(ctx, word)
 		require.Len(s.T(), reviews, 1)
@@ -148,6 +193,96 @@ func (s *IntegrationTestSuite) TestEditVocabulary() {
 		s.Run(tt.name, func() {
 			_, _, err := learning.EditVocabulary(ctx, nil, tt.input)
 			require.ErrorContains(s.T(), err, tt.wantErr)
+		})
+	}
+}
+
+func (s *IntegrationTestSuite) TestFillVocabularyCards() {
+	ctx := s.Context()
+	planID := s.seedLearningPlan(ctx, "Greek A1", domain.LearningPlanActive)
+	mother := s.seedWord(ctx, planID, "η μητέρα, η μαμά", "mother")
+	s.seedCard(ctx, mother, "old hint", "set: family")
+	milk := s.seedWord(ctx, planID, "το γάλα", "milk")
+
+	otherCtx := s.otherUserContext(ctx)
+	foreign := s.seedWord(otherCtx, s.seedLearningPlan(otherCtx, "Other", domain.LearningPlanActive), "xy", "z")
+
+	s.Run("several words, only provided fields change, syllable order kept", func() {
+		set := []string{"τε", "μη", "δα", "ρα"}
+		_, out, err := learning.FillVocabularyCards(ctx, nil, learning.FillVocabularyCardsInput{Entries: []learning.VocabularyCardEntry{
+			{WordID: mother, Syllables: set},
+			{WordID: milk, Hint: util.Ptr("white drink"), Notes: util.Ptr("set: food\nγάλα + -τα")},
+		}})
+		require.NoError(s.T(), err)
+		require.Len(s.T(), out.Words, 2)
+		assert.Equal(s.T(), []int64{mother, milk}, wordResultIDs(out.Words))
+
+		m := s.learningWord(ctx, mother)
+		assert.Equal(s.T(), set, m.Syllables)
+		assert.Equal(s.T(), "old hint", *m.Hint)
+		assert.Equal(s.T(), "set: family", *m.Notes)
+		assert.Equal(s.T(), "mother", m.Translation)
+		assert.Equal(s.T(), "white drink", out.Words[1].Hint)
+		assert.Equal(s.T(), "set: food\nγάλα + -τα", out.Words[1].Notes)
+		assert.Empty(s.T(), out.Words[1].Syllables)
+	})
+
+	for _, tt := range []struct {
+		term      string
+		syllables []string
+	}{
+		{term: "η μητέρα, η  μαμά", syllables: []string{"μη", "ρα", "τε"}},
+		{term: "χοντρός, -ή, -ό", syllables: []string{"τρος", "χον"}},
+		{term: "ο / η ηθοποιός", syllables: []string{"η", "θο", "οι", "ος", "ποι"}},
+		{term: "ο/η γιατρός", syllables: []string{"για", "τρός"}},
+		{term: "ναι (letter pairs)", syllables: []string{"αι", "ν"}},
+		{term: "όχι", syllables: []string{"ι", "ο", "χ"}},
+		{term: "Τι κάνεις;", syllables: []string{"εισαι", "κανεις", "τι"}},
+		{term: "ο αδελφός", syllables: []string{"αδελφη", "αδελφος", "αδερφος"}},
+		{term: "το μαμά", syllables: []string{"μα", "μα"}},
+	} {
+		s.Run("set accepted for "+tt.term, func() {
+			word := s.seedWord(ctx, planID, tt.term, "x")
+			_, out, err := learning.FillVocabularyCards(ctx, nil, learning.FillVocabularyCardsInput{Entries: []learning.VocabularyCardEntry{{WordID: word, Syllables: tt.syllables}}})
+			require.NoError(s.T(), err)
+			assert.Equal(s.T(), tt.syllables, out.Words[0].Syllables)
+		})
+	}
+
+	twice := s.seedWord(ctx, planID, "το μωρομάνα", "x")
+	tooManySyllables := make([]string, 21)
+	for i := range tooManySyllables {
+		tooManySyllables[i] = "μα"
+	}
+	tooMany := make([]learning.VocabularyCardEntry, 51)
+	for i := range tooMany {
+		tooMany[i] = learning.VocabularyCardEntry{WordID: milk, Hint: util.Ptr("x")}
+	}
+	after := func(e learning.VocabularyCardEntry) []learning.VocabularyCardEntry {
+		return []learning.VocabularyCardEntry{{WordID: milk, Hint: util.Ptr("changed")}, e}
+	}
+	failures := []struct {
+		name    string
+		entries []learning.VocabularyCardEntry
+		wantErr string
+	}{
+		{name: "missing a syllable", entries: after(learning.VocabularyCardEntry{WordID: mother, Syllables: []string{"μη", "τε", "τι"}}), wantErr: "cannot be assembled"},
+		{name: "a syllable needed twice", entries: after(learning.VocabularyCardEntry{WordID: twice, Syllables: []string{"μωρο", "μα", "ν"}}), wantErr: "cannot be assembled"},
+		{name: "one item", entries: after(learning.VocabularyCardEntry{WordID: mother, Syllables: []string{"μητερα"}}), wantErr: "2-20"},
+		{name: "more than 20 items", entries: after(learning.VocabularyCardEntry{WordID: mother, Syllables: tooManySyllables}), wantErr: "2-20"},
+		{name: "empty item", entries: after(learning.VocabularyCardEntry{WordID: mother, Syllables: []string{"μητερα", " "}}), wantErr: "cannot be empty"},
+		{name: "no fields", entries: after(learning.VocabularyCardEntry{WordID: mother}), wantErr: "at least one of"},
+		{name: "repeated word", entries: after(learning.VocabularyCardEntry{WordID: milk, Hint: util.Ptr("again")}), wantErr: "repeated"},
+		{name: "unknown word", entries: after(learning.VocabularyCardEntry{WordID: -1, Hint: util.Ptr("x")}), wantErr: "not found"},
+		{name: "another user's word", entries: after(learning.VocabularyCardEntry{WordID: foreign, Hint: util.Ptr("x")}), wantErr: "not found"},
+		{name: "no entries", entries: nil, wantErr: "1-50"},
+		{name: "more than 50", entries: tooMany, wantErr: "1-50"},
+	}
+	for _, tt := range failures {
+		s.Run(tt.name, func() {
+			_, _, err := learning.FillVocabularyCards(ctx, nil, learning.FillVocabularyCardsInput{Entries: tt.entries})
+			require.ErrorContains(s.T(), err, tt.wantErr)
+			assert.Equal(s.T(), "white drink", *s.learningWord(ctx, milk).Hint, "nothing changes in the whole call")
 		})
 	}
 }
@@ -193,6 +328,7 @@ func (s *IntegrationTestSuite) TestListVocabulary() {
 	s.seedPendingReview(ctx, recent, learningDay(3))
 	s.seedPendingReview(ctx, recent, learningDay(1))
 	old := s.seedWord(ctx, planID, "ψωμί", "bread")
+	s.seedCard(ctx, old, "you spread butter on it", "set: food", "μι", "ψω")
 	for i := range 4 {
 		s.seedScoredReview(ctx, old, 5, now.Add(-3*time.Hour).Add(time.Duration(i)*time.Minute))
 	}
@@ -214,6 +350,9 @@ func (s *IntegrationTestSuite) TestListVocabulary() {
 
 		assert.Equal(s.T(), 80, out.Words[1].Mastery)
 		assert.Empty(s.T(), out.Words[0].NextPlannedFor)
+		assert.Equal(s.T(), "you spread butter on it", out.Words[1].Hint)
+		assert.Equal(s.T(), "set: food", out.Words[1].Notes)
+		assert.Equal(s.T(), []string{"μι", "ψω"}, out.Words[1].Syllables)
 	})
 
 	s.Run("max_mastery filter", func() {
@@ -340,7 +479,7 @@ func (s *IntegrationTestSuite) TestWordMastery() {
 		assert.Equal(s.T(), 1, w.ReviewCount)
 	})
 
-	s.Run("flashcard and indirect scores counted together in reviewed_at order", func() {
+	s.Run("planned and indirect scores counted together in reviewed_at order", func() {
 		word := s.seedWord(ctx, planID, "mixed", "x")
 		flashcard := s.seedPendingReview(ctx, word, learningDay(0))
 		require.NoError(s.T(), s.Repo().RecordVocabularyReviews(ctx, gateways.UserIDFromContext(ctx), []domain.VocabularyReviewResult{{ReviewID: flashcard, Score: 1, Mode: domain.ReviewModeFlashcard, ReviewedAt: now.Add(-time.Hour)}}))

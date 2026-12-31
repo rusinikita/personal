@@ -3,6 +3,7 @@ package learning
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -14,18 +15,29 @@ import (
 var PlanVocabularyMCPDefinition = mcp.Tool{
 	Name:        "plan_vocabulary",
 	Annotations: &mcp.ToolAnnotations{Title: "Plan word reviews"},
-	Description: `Plan word reviews for the coming days, both first contact and repetition. The user reviews them on the web in a mode they pick each session (flashcard, pairs, write translation, write term); the mode is not planned. Fill-the-gap practice is a learning exercise in chat instead, scored with log_vocabulary_reviews. All or nothing.
+	Description: `Plan word reviews for the coming days, both first contact and repetition, choosing the mode of each. The user does them on the web in one queue and never picks a mode. Fill the word's card first with fill_vocabulary_cards. All or nothing.
 
 Each entry:
 - word_id: required
-- review_dates: required, 1+ days YYYY-MM-DD (Asia/Nicosia), today or later; one pending review per date
+- reviews: required, 1+ of:
+  - date: YYYY-MM-DD (Asia/Nicosia), today or later; one pending review per date
+  - mode: from easiest to hardest
+    - flashcard: sees the term, says whether they remember it, then reads the word card; first contact with a word
+    - write_translation: sees the term, types the translation
+    - syllables: sees the translation, picks the article, assembles the word and marks the stress; the word must have a syllable set
+    - spelling: sees the translation, writes the term with its article, on the web or on paper; paper is scored from a photo with log_vocabulary_reviews (review_id)
 
-A word that already has a pending review on that day fails the call. Replan missed reviews with cancel_vocabulary_reviews first.`,
+A word that already has a pending review on that day fails the call. Replan missed reviews, or change the mode of a pending one, with cancel_vocabulary_reviews first. Fill-the-gap practice is a learning exercise in chat instead, scored with log_vocabulary_reviews (word_id).`,
+}
+
+type PlannedReviewInput struct {
+	Date string `json:"date" jsonschema:"Day YYYY-MM-DD, today or later"`
+	Mode string `json:"mode" jsonschema:"flashcard, write_translation, syllables or spelling"`
 }
 
 type PlanVocabularyEntry struct {
-	WordID      int64    `json:"word_id" jsonschema:"Word ID"`
-	ReviewDates []string `json:"review_dates" jsonschema:"Days YYYY-MM-DD, today or later"`
+	WordID  int64                `json:"word_id" jsonschema:"Word ID"`
+	Reviews []PlannedReviewInput `json:"reviews" jsonschema:"Reviews to plan, one per day"`
 }
 
 type PlanVocabularyInput struct {
@@ -60,8 +72,8 @@ func PlanVocabulary(ctx context.Context, _ *mcp.CallToolRequest, input PlanVocab
 	pendingDays := make(map[int64]map[string]bool)
 	var reviews []domain.VocabularyReview
 	for _, e := range input.Entries {
-		if len(e.ReviewDates) == 0 {
-			return nil, PlanVocabularyOutput{}, fmt.Errorf("word %d: review_dates cannot be empty", e.WordID)
+		if len(e.Reviews) == 0 {
+			return nil, PlanVocabularyOutput{}, fmt.Errorf("word %d: reviews cannot be empty", e.WordID)
 		}
 
 		days, ok := pendingDays[e.WordID]
@@ -81,8 +93,15 @@ func PlanVocabulary(ctx context.Context, _ *mcp.CallToolRequest, input PlanVocab
 			pendingDays[e.WordID] = days
 		}
 
-		for _, raw := range e.ReviewDates {
-			day, err := parseFutureDay("review date", raw, now)
+		for _, r := range e.Reviews {
+			mode := domain.VocabularyReviewMode(r.Mode)
+			if !slices.Contains(domain.PlannedReviewModes, mode) {
+				return nil, PlanVocabularyOutput{}, fmt.Errorf("word %d: invalid mode %q, expected flashcard, write_translation, syllables or spelling", e.WordID, r.Mode)
+			}
+			if mode == domain.ReviewModeSyllables && len(words[e.WordID].Syllables) == 0 {
+				return nil, PlanVocabularyOutput{}, fmt.Errorf("word %d (%s) has no syllables, add them with fill_vocabulary_cards", e.WordID, words[e.WordID].Term)
+			}
+			day, err := parseFutureDay("review date", r.Date, now)
 			if err != nil {
 				return nil, PlanVocabularyOutput{}, fmt.Errorf("word %d: %w", e.WordID, err)
 			}
@@ -91,7 +110,7 @@ func PlanVocabulary(ctx context.Context, _ *mcp.CallToolRequest, input PlanVocab
 				return nil, PlanVocabularyOutput{}, fmt.Errorf("word %d (%s) already has a pending review on %s", e.WordID, words[e.WordID].Term, key)
 			}
 			days[key] = true
-			reviews = append(reviews, domain.VocabularyReview{UserID: userID, VocabularyID: e.WordID, PlannedFor: day})
+			reviews = append(reviews, domain.VocabularyReview{UserID: userID, VocabularyID: e.WordID, PlannedFor: day, Mode: &mode})
 		}
 	}
 

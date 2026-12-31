@@ -157,6 +157,7 @@ func Server(db gateways.DB, tg gateways.Telegram) *mcp.Server {
 	mcp.AddTool(server, &learning.ListLearningExercisesMCPDefinition, learning.ListLearningExercises)
 	mcp.AddTool(server, &learning.AddVocabularyMCPDefinition, learning.AddVocabulary)
 	mcp.AddTool(server, &learning.EditVocabularyMCPDefinition, learning.EditVocabulary)
+	mcp.AddTool(server, &learning.FillVocabularyCardsMCPDefinition, learning.FillVocabularyCards)
 	mcp.AddTool(server, &learning.DeleteVocabularyMCPDefinition, learning.DeleteVocabulary)
 	mcp.AddTool(server, &learning.ListVocabularyMCPDefinition, learning.ListVocabulary)
 	mcp.AddTool(server, &learning.SearchVocabularyMCPDefinition, learning.SearchVocabulary)

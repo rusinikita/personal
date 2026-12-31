@@ -111,6 +111,31 @@ func (s *IntegrationTestSuite) seedPendingReview(ctx context.Context, wordID int
 	return ids[0]
 }
 
+// seedPlannedReview is seedPendingReview with the mode the agent planned.
+func (s *IntegrationTestSuite) seedPlannedReview(ctx context.Context, wordID int64, plannedFor time.Time, mode domain.VocabularyReviewMode) int64 {
+	ids, err := s.Repo().CreateVocabularyReviews(ctx, []domain.VocabularyReview{{
+		UserID:       gateways.UserIDFromContext(ctx),
+		VocabularyID: wordID,
+		PlannedFor:   plannedFor,
+		Mode:         &mode,
+	}})
+	require.NoError(s.T(), err)
+	return ids[0]
+}
+
+// seedCard fills the word's card; empty values are left out.
+func (s *IntegrationTestSuite) seedCard(ctx context.Context, wordID int64, hint, notes string, syllables ...string) {
+	w := s.learningWord(ctx, wordID)
+	if hint != "" {
+		w.Hint = &hint
+	}
+	if notes != "" {
+		w.Notes = &notes
+	}
+	w.Syllables = syllables
+	require.NoError(s.T(), s.Repo().UpdateVocabulary(ctx, []domain.VocabularyWord{w}))
+}
+
 func (s *IntegrationTestSuite) seedScoredReview(ctx context.Context, wordID int64, score int, reviewedAt time.Time) int64 {
 	ids, err := s.Repo().CreateVocabularyReviews(ctx, []domain.VocabularyReview{{
 		UserID:       gateways.UserIDFromContext(ctx),

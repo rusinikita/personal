@@ -22,6 +22,15 @@ func reviewResultIDs(results []learning.ReviewResult) []int64 {
 	return ids
 }
 
+// flashcardsOn plans flashcard reviews on the given days.
+func flashcardsOn(dates ...string) []learning.PlannedReviewInput {
+	reviews := make([]learning.PlannedReviewInput, len(dates))
+	for i, date := range dates {
+		reviews[i] = learning.PlannedReviewInput{Date: date, Mode: "flashcard"}
+	}
+	return reviews
+}
+
 func (s *IntegrationTestSuite) TestPlanVocabulary() {
 	ctx := s.Context()
 	planID := s.seedLearningPlan(ctx, "Greek A1", domain.LearningPlanActive)
@@ -36,8 +45,8 @@ func (s *IntegrationTestSuite) TestPlanVocabulary() {
 
 	s.Run("one and several dates, several words", func() {
 		_, out, err := learning.PlanVocabulary(ctx, nil, learning.PlanVocabularyInput{Entries: []learning.PlanVocabularyEntry{
-			{WordID: water, ReviewDates: []string{learningDate(0)}},
-			{WordID: bread, ReviewDates: []string{learningDate(1), learningDate(4)}},
+			{WordID: water, Reviews: flashcardsOn(learningDate(0))},
+			{WordID: bread, Reviews: []learning.PlannedReviewInput{{Date: learningDate(1), Mode: "write_translation"}, {Date: learningDate(4), Mode: "spelling"}}},
 		}})
 		require.NoError(s.T(), err)
 		require.Len(s.T(), out.Reviews, 3)
@@ -47,34 +56,56 @@ func (s *IntegrationTestSuite) TestPlanVocabulary() {
 		for _, r := range reviews {
 			assert.Nil(s.T(), r.Score)
 			assert.Nil(s.T(), r.ReviewedAt)
-			assert.Nil(s.T(), r.Mode, "the mode is picked on the web, not planned")
 		}
 		assert.True(s.T(), learningDay(1).Equal(reviews[0].PlannedFor), "planned at midnight Asia/Nicosia")
 		assert.True(s.T(), learningDay(4).Equal(reviews[1].PlannedFor))
+		assert.Equal(s.T(), domain.ReviewModeWriteTranslation, *reviews[0].Mode)
+		assert.Equal(s.T(), domain.ReviewModeSpelling, *reviews[1].Mode)
+		assert.Equal(s.T(), "flashcard", out.Reviews[0].Mode)
+	})
+
+	s.Run("syllables for a word with a set", func() {
+		s.seedCard(ctx, milk, "", "", "γα", "λα", "μα")
+		_, out, err := learning.PlanVocabulary(ctx, nil, learning.PlanVocabularyInput{Entries: []learning.PlanVocabularyEntry{
+			{WordID: milk, Reviews: []learning.PlannedReviewInput{{Date: learningDate(5), Mode: "syllables"}}},
+		}})
+		require.NoError(s.T(), err)
+		assert.Equal(s.T(), "syllables", out.Reviews[0].Mode)
 	})
 
 	s.Run("a scored review on that day does not block planning", func() {
 		_, _, err := learning.PlanVocabulary(ctx, nil, learning.PlanVocabularyInput{Entries: []learning.PlanVocabularyEntry{
-			{WordID: milk, ReviewDates: []string{learningDate(3)}},
+			{WordID: milk, Reviews: flashcardsOn(learningDate(3))},
 		}})
 		require.NoError(s.T(), err)
 	})
 
 	tooMany := make([]learning.PlanVocabularyEntry, 101)
 	for i := range tooMany {
-		tooMany[i] = learning.PlanVocabularyEntry{WordID: water, ReviewDates: []string{learningDate(10)}}
+		tooMany[i] = learning.PlanVocabularyEntry{WordID: water, Reviews: flashcardsOn(learningDate(10))}
+	}
+	withMode := func(mode string) []learning.PlanVocabularyEntry {
+		return []learning.PlanVocabularyEntry{
+			{WordID: water, Reviews: flashcardsOn(learningDate(9))},
+			{WordID: bread, Reviews: []learning.PlannedReviewInput{{Date: learningDate(9), Mode: mode}}},
+		}
 	}
 	failures := []struct {
 		name    string
 		entries []learning.PlanVocabularyEntry
 		wantErr string
 	}{
-		{name: "no dates", entries: []learning.PlanVocabularyEntry{{WordID: water, ReviewDates: []string{learningDate(9)}}, {WordID: bread}}, wantErr: "review_dates cannot be empty"},
-		{name: "past date", entries: []learning.PlanVocabularyEntry{{WordID: water, ReviewDates: []string{learningDate(9)}}, {WordID: bread, ReviewDates: []string{learningDate(-1)}}}, wantErr: "in the past"},
-		{name: "pending review on that day", entries: []learning.PlanVocabularyEntry{{WordID: water, ReviewDates: []string{learningDate(9)}}, {WordID: milk, ReviewDates: []string{learningDate(2)}}}, wantErr: "already has a pending review"},
-		{name: "same day twice in the call", entries: []learning.PlanVocabularyEntry{{WordID: water, ReviewDates: []string{learningDate(9), learningDate(9)}}}, wantErr: "already has a pending review"},
-		{name: "unknown word", entries: []learning.PlanVocabularyEntry{{WordID: water, ReviewDates: []string{learningDate(9)}}, {WordID: -1, ReviewDates: []string{learningDate(9)}}}, wantErr: "not found"},
-		{name: "another user's word", entries: []learning.PlanVocabularyEntry{{WordID: water, ReviewDates: []string{learningDate(9)}}, {WordID: foreign, ReviewDates: []string{learningDate(9)}}}, wantErr: "not found"},
+		{name: "no dates", entries: []learning.PlanVocabularyEntry{{WordID: water, Reviews: flashcardsOn(learningDate(9))}, {WordID: bread}}, wantErr: "reviews cannot be empty"},
+		{name: "missing mode", entries: withMode(""), wantErr: "invalid mode"},
+		{name: "retired mode", entries: withMode("pairs"), wantErr: "invalid mode"},
+		{name: "renamed mode", entries: withMode("write_term"), wantErr: "invalid mode"},
+		{name: "exercise mode", entries: withMode("exercise"), wantErr: "invalid mode"},
+		{name: "syllables for a word without a set", entries: withMode("syllables"), wantErr: "has no syllables"},
+		{name: "past date", entries: []learning.PlanVocabularyEntry{{WordID: water, Reviews: flashcardsOn(learningDate(9))}, {WordID: bread, Reviews: flashcardsOn(learningDate(-1))}}, wantErr: "in the past"},
+		{name: "pending review on that day", entries: []learning.PlanVocabularyEntry{{WordID: water, Reviews: flashcardsOn(learningDate(9))}, {WordID: milk, Reviews: flashcardsOn(learningDate(2))}}, wantErr: "already has a pending review"},
+		{name: "same day twice in the call", entries: []learning.PlanVocabularyEntry{{WordID: water, Reviews: flashcardsOn(learningDate(9), learningDate(9))}}, wantErr: "already has a pending review"},
+		{name: "unknown word", entries: []learning.PlanVocabularyEntry{{WordID: water, Reviews: flashcardsOn(learningDate(9))}, {WordID: -1, Reviews: flashcardsOn(learningDate(9))}}, wantErr: "not found"},
+		{name: "another user's word", entries: []learning.PlanVocabularyEntry{{WordID: water, Reviews: flashcardsOn(learningDate(9))}, {WordID: foreign, Reviews: flashcardsOn(learningDate(9))}}, wantErr: "not found"},
 		{name: "no entries", entries: nil, wantErr: "1-100"},
 		{name: "more than 100", entries: tooMany, wantErr: "1-100"},
 	}
@@ -148,6 +179,7 @@ func (s *IntegrationTestSuite) TestLogVocabularyReviews() {
 
 	otherCtx := s.otherUserContext(ctx)
 	foreign := s.seedWord(otherCtx, s.seedLearningPlan(otherCtx, "Other", domain.LearningPlanActive), "x", "y")
+	foreignReview := s.seedPlannedReview(otherCtx, foreign, learningDay(0), domain.ReviewModeSpelling)
 
 	s.Run("scores 4 and 2 create scored reviews dated today", func() {
 		_, out, err := learning.LogVocabularyReviews(ctx, nil, learning.LogVocabularyReviewsInput{Entries: []learning.LogVocabularyReviewEntry{
@@ -170,6 +202,37 @@ func (s *IntegrationTestSuite) TestLogVocabularyReviews() {
 		assert.Nil(s.T(), reviews[1].Score, "pending review of the word untouched")
 	})
 
+	paper := s.seedWord(ctx, planID, "το τυρί", "cheese")
+	onPaper := s.seedPlannedReview(ctx, paper, learningDay(0), domain.ReviewModeSpelling)
+
+	s.Run("a due spelling review scored by review_id, with an indirect one in the same call", func() {
+		_, out, err := learning.LogVocabularyReviews(ctx, nil, learning.LogVocabularyReviewsInput{Entries: []learning.LogVocabularyReviewEntry{
+			{ReviewID: onPaper, Score: 5},
+			{WordID: paper, Score: 4},
+		}})
+		require.NoError(s.T(), err)
+		require.Len(s.T(), out.Reviews, 2)
+
+		reviews := s.wordReviews(ctx, paper)
+		require.Len(s.T(), reviews, 2)
+		for _, r := range reviews {
+			if r.ID == onPaper {
+				assert.Equal(s.T(), 5, *r.Score)
+				assert.Equal(s.T(), domain.ReviewModeSpelling, *r.Mode)
+				assert.WithinDuration(s.T(), now, *r.ReviewedAt, time.Minute)
+			} else {
+				assert.Equal(s.T(), 4, *r.Score)
+				assert.Equal(s.T(), domain.ReviewModeExercise, *r.Mode)
+			}
+		}
+		assert.Equal(s.T(), 30, s.learningWord(ctx, paper).Mastery)
+	})
+
+	due := s.seedPlannedReview(ctx, paper, learningDay(-1), domain.ReviewModeSpelling)
+	notDue := s.seedPlannedReview(ctx, paper, learningDay(1), domain.ReviewModeSpelling)
+	flashcard := s.seedPlannedReview(ctx, paper, learningDay(0), domain.ReviewModeFlashcard)
+	withoutMode := s.seedPendingReview(ctx, paper, learningDay(0))
+
 	tooMany := make([]learning.LogVocabularyReviewEntry, 101)
 	for i := range tooMany {
 		tooMany[i] = learning.LogVocabularyReviewEntry{WordID: water, Score: 5}
@@ -180,6 +243,15 @@ func (s *IntegrationTestSuite) TestLogVocabularyReviews() {
 		wantErr string
 	}{
 		{name: "score outside 1-5", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {WordID: bread, Score: 0}}, wantErr: "score must be 1-5"},
+		{name: "both ids", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {WordID: paper, ReviewID: due, Score: 5}}, wantErr: "exactly one of"},
+		{name: "neither id", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {Score: 5}}, wantErr: "exactly one of"},
+		{name: "review in another mode", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {ReviewID: due, Score: 5}, {ReviewID: flashcard, Score: 5}}, wantErr: "not a spelling review"},
+		{name: "review without a mode", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {ReviewID: due, Score: 5}, {ReviewID: withoutMode, Score: 5}}, wantErr: "not a spelling review"},
+		{name: "review already scored", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {ReviewID: due, Score: 5}, {ReviewID: onPaper, Score: 5}}, wantErr: "already has a result"},
+		{name: "review not due yet", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {ReviewID: due, Score: 5}, {ReviewID: notDue, Score: 5}}, wantErr: "not due yet"},
+		{name: "review repeated", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {ReviewID: due, Score: 5}, {ReviewID: due, Score: 4}}, wantErr: "repeated"},
+		{name: "unknown review", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {ReviewID: due, Score: 5}, {ReviewID: -1, Score: 5}}, wantErr: "not found"},
+		{name: "another user's review", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {ReviewID: due, Score: 5}, {ReviewID: foreignReview, Score: 5}}, wantErr: "not found"},
 		{name: "unknown word", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {WordID: -1, Score: 3}}, wantErr: "not found"},
 		{name: "another user's word", entries: []learning.LogVocabularyReviewEntry{{WordID: water, Score: 5}, {WordID: foreign, Score: 3}}, wantErr: "not found"},
 		{name: "no entries", entries: nil, wantErr: "1-100"},
@@ -190,6 +262,7 @@ func (s *IntegrationTestSuite) TestLogVocabularyReviews() {
 			_, _, err := learning.LogVocabularyReviews(ctx, nil, learning.LogVocabularyReviewsInput{Entries: tt.entries})
 			require.ErrorContains(s.T(), err, tt.wantErr)
 			assert.Len(s.T(), s.wordReviews(ctx, water), 2, "nothing created in the whole call")
+			assert.Equal(s.T(), 4, s.pendingReviewCount(ctx, paper), "nothing scored in the whole call")
 		})
 	}
 }
@@ -263,6 +336,12 @@ func (s *IntegrationTestSuite) TestListVocabularyReviews() {
 		_, out, err = learning.ListVocabularyReviews(ctx, nil, learning.ListVocabularyReviewsInput{LearningPlanID: planID, VocabularyID: &bread})
 		require.NoError(s.T(), err)
 		assert.Empty(s.T(), out.Reviews[0].Mode, "reviews done before modes have none")
+
+		planned := s.seedPlannedReview(ctx, word, learningDay(1), domain.ReviewModeSpelling)
+		_, out, err = learning.ListVocabularyReviews(ctx, nil, learning.ListVocabularyReviewsInput{LearningPlanID: planID, VocabularyID: &word, Pending: &pendingOnly})
+		require.NoError(s.T(), err)
+		require.Equal(s.T(), []int64{planned}, reviewResultIDs(out.Reviews))
+		assert.Equal(s.T(), "spelling", out.Reviews[0].Mode, "planned mode of a pending review")
 	})
 
 	s.Run("another user's plan fails", func() {

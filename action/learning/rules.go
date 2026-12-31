@@ -20,6 +20,7 @@ const (
 
 	maxExerciseBatch = 50
 	maxVocabularyAdd = 50
+	maxCardBatch     = 50
 	maxReviewBatch   = 100
 	maxKindLength    = 100
 	maxTextLength    = 255
@@ -235,6 +236,23 @@ type wordInput struct {
 	Translation string
 	Notes       *string
 	SkillID     *int64
+	Hint        *string
+	Syllables   []string
+}
+
+// checkSyllables cleans a syllable set and fails unless the term can be assembled from it; an empty set is nil.
+func checkSyllables(term string, syllables []string) ([]string, error) {
+	if len(syllables) == 0 {
+		return nil, nil
+	}
+	cleaned := make([]string, len(syllables))
+	for i, syllable := range syllables {
+		cleaned[i] = strings.Join(strings.Fields(syllable), " ")
+	}
+	if _, err := domain.NewSyllableTask(term, cleaned); err != nil {
+		return nil, err
+	}
+	return cleaned, nil
 }
 
 // addVocabulary validates and adds words to a plan, all or nothing; shared by
@@ -267,6 +285,10 @@ func addVocabulary(ctx context.Context, db gateways.DB, userID, planID int64, in
 				return nil, err
 			}
 		}
+		syllables, err := checkSyllables(term, in.Syllables)
+		if err != nil {
+			return nil, err
+		}
 		key := strings.ToLower(term)
 		if seen[key] {
 			repeated = append(repeated, term)
@@ -280,6 +302,8 @@ func addVocabulary(ctx context.Context, db gateways.DB, userID, planID int64, in
 			Term:           term,
 			Translation:    translation,
 			Notes:          optionalText(in.Notes),
+			Hint:           optionalText(in.Hint),
+			Syllables:      syllables,
 		}
 	}
 	if len(repeated) > 0 {
@@ -310,36 +334,48 @@ func addVocabulary(ctx context.Context, db gateways.DB, userID, planID int64, in
 	return result, nil
 }
 
-// wordChanges is a partial update of a word; notes "" and skill 0 clear them.
+// wordChanges is a partial update of a word; notes "", hint "", empty syllables and skill 0 clear them.
 type wordChanges struct {
 	Term        *string
 	Translation *string
 	Notes       *string
 	SkillID     *int64
+	Hint        *string
+	Syllables   []string // nil = not provided
 }
 
 // editVocabulary validates and applies a partial update; shared by
 // edit_vocabulary and POST /web/learning/:id/vocabulary/:word_id.
 func editVocabulary(ctx context.Context, db gateways.DB, userID int64, word *domain.VocabularyWord, ch wordChanges, now time.Time) (*domain.VocabularyWord, error) {
-	if ch.Term == nil && ch.Translation == nil && ch.Notes == nil && ch.SkillID == nil {
-		return nil, fmt.Errorf("at least one of term, translation, notes or skill_id is required")
+	if ch.Term == nil && ch.Translation == nil && ch.Notes == nil && ch.SkillID == nil && ch.Hint == nil && ch.Syllables == nil {
+		return nil, fmt.Errorf("at least one of term, translation, notes, skill_id, hint or syllables is required")
 	}
+	if err := applyWordChanges(ctx, db, userID, word, ch); err != nil {
+		return nil, err
+	}
+	if err := db.UpdateVocabulary(ctx, []domain.VocabularyWord{*word}); err != nil {
+		return nil, fmt.Errorf("failed to update word: %w", err)
+	}
+	return loadWord(ctx, db, userID, word.ID, now)
+}
 
+// applyWordChanges validates a partial update and sets it on the word without saving.
+func applyWordChanges(ctx context.Context, db gateways.DB, userID int64, word *domain.VocabularyWord, ch wordChanges) error {
 	if ch.Term != nil {
 		term := strings.TrimSpace(*ch.Term)
 		if term == "" {
-			return nil, fmt.Errorf("term cannot be empty")
+			return fmt.Errorf("term cannot be empty")
 		}
 		if len([]rune(term)) > maxTextLength {
-			return nil, fmt.Errorf("term must be at most %d characters", maxTextLength)
+			return fmt.Errorf("term must be at most %d characters", maxTextLength)
 		}
 		if !strings.EqualFold(term, word.Term) {
 			existing, err := db.FindVocabularyTerms(ctx, word.LearningPlanID, userID, []string{term})
 			if err != nil {
-				return nil, fmt.Errorf("database error: %w", err)
+				return fmt.Errorf("database error: %w", err)
 			}
 			if len(existing) > 0 {
-				return nil, fmt.Errorf("terms already in the plan: %s", strings.Join(existing, ", "))
+				return fmt.Errorf("terms already in the plan: %s", strings.Join(existing, ", "))
 			}
 		}
 		word.Term = term
@@ -347,10 +383,10 @@ func editVocabulary(ctx context.Context, db gateways.DB, userID int64, word *dom
 	if ch.Translation != nil {
 		translation := strings.TrimSpace(*ch.Translation)
 		if translation == "" {
-			return nil, fmt.Errorf("translation cannot be empty")
+			return fmt.Errorf("translation cannot be empty")
 		}
 		if len([]rune(translation)) > maxTextLength {
-			return nil, fmt.Errorf("translation must be at most %d characters", maxTextLength)
+			return fmt.Errorf("translation must be at most %d characters", maxTextLength)
 		}
 		word.Translation = translation
 	}
@@ -362,16 +398,26 @@ func editVocabulary(ctx context.Context, db gateways.DB, userID int64, word *dom
 			word.SkillID = nil
 		} else {
 			if err := checkSkillInPlan(ctx, db, userID, word.LearningPlanID, *ch.SkillID); err != nil {
-				return nil, err
+				return err
 			}
 			word.SkillID = ch.SkillID
 		}
 	}
 
-	if err := db.UpdateVocabulary(ctx, word); err != nil {
-		return nil, fmt.Errorf("failed to update word: %w", err)
+	if ch.Hint != nil {
+		word.Hint = optionalText(ch.Hint)
 	}
-	return loadWord(ctx, db, userID, word.ID, now)
+	if ch.Syllables != nil {
+		word.Syllables = ch.Syllables
+	}
+	if ch.Term != nil || ch.Syllables != nil {
+		syllables, err := checkSyllables(word.Term, word.Syllables)
+		if err != nil {
+			return err
+		}
+		word.Syllables = syllables
+	}
+	return nil
 }
 
 // wordMatch is one word found by searchVocabulary with the number of variants that matched it.
