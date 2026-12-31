@@ -22,7 +22,7 @@ Each entry:
 - reviews: required, 1+ of:
   - date: YYYY-MM-DD (Asia/Nicosia), today or later; one pending review per date
   - mode: from easiest to hardest
-    - flashcard: sees the term, says whether they remember it, then reads the word card; first contact with a word
+    - flashcard: sees the term, opens the word card, then says whether they remembered it; first contact with a word
     - write_translation: sees the term, types the translation
     - syllables: sees the translation, picks the article, assembles the word and marks the stress; the word must have a syllable set
     - spelling: sees the translation, writes the term with its article, on the web or on paper; paper is scored from a photo with log_vocabulary_reviews (review_id)

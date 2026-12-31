@@ -31,8 +31,8 @@ var reviewModeLabels = map[domain.VocabularyReviewMode]string{
 // almostVerdicts tell what a score of 3 may mean in each mode.
 var almostVerdicts = map[domain.VocabularyReviewMode]string{
 	domain.ReviewModeWriteTranslation: "One typo, or the hint was open",
-	domain.ReviewModeSyllables:        "Article or stress, or the hint was open",
-	domain.ReviewModeSpelling:         "Accent, article or a typo, or the hint was open",
+	domain.ReviewModeSyllables:        "Article, stress or spelling, or the hint was open",
+	domain.ReviewModeSpelling:         "Accent, article or spelling, or the hint was open",
 }
 
 type reviewPageData struct {
@@ -56,6 +56,7 @@ type reviewItem struct {
 	Hint     string
 	HintOpen bool
 	Answer   string
+	Card     *wordCard // the opened card of a flashcard
 }
 
 type syllablesView struct {
@@ -75,6 +76,7 @@ type articleOption struct {
 type resultLine struct {
 	Prompt   string
 	Expected string
+	Answer   string
 	Verdict  string
 	Score    int
 }
@@ -82,6 +84,7 @@ type resultLine struct {
 type wordCard struct {
 	Term        string
 	Translation string
+	Answer      string
 	Hint        string
 	Notes       []string
 	Verdict     string
@@ -97,30 +100,35 @@ const reviewPageSrc = `{{define "hint"}}{{if .HintOpen}}<input type="hidden" nam
 {{define "hintButton"}}{{if and .Hint (not .HintOpen)}}<button type="submit" formmethod="get" formnovalidate name="hint" value="{{.ReviewID}}" class="outline secondary">Hint</button>
 {{end}}{{end}}
 
+{{define "cardBody"}}<h2>{{.Term}}</h2>
+<p><strong>{{.Translation}}</strong></p>
+{{if .Answer}}<p>Your answer: {{.Answer}}</p>
+{{end}}{{if .Hint}}<p><small>Hint: {{.Hint}}</small></p>
+{{end}}{{if .Notes}}<p>{{template "lines" .Notes}}</p>
+{{end}}{{end}}
+
 {{define "review"}}<p><a href="{{.BackURL}}">← Plan</a>{{if .ModeLabel}} · {{.ModeLabel}}{{end}}{{if .Left}} · {{.Left}} left{{end}}</p>
 {{if .Error}}<p role="alert"><mark>{{.Error}}</mark></p>
 {{end}}{{if .Lines}}<article>
 <header><small>{{if .Stop}}Results{{else}}Last answer{{end}}</small></header>
-{{range .Lines}}<p><strong>{{.Prompt}}</strong> → {{.Expected}}<br><small>{{.Verdict}} ({{.Score}})</small></p>
+{{range .Lines}}<p><strong>{{.Prompt}}</strong> → {{.Expected}}<br>{{if .Answer}}Your answer: {{.Answer}}<br>{{end}}<small>{{.Verdict}} ({{.Score}})</small></p>
 {{end}}</article>
 {{end}}{{range .Cards}}<article>
 <header><small>{{.Verdict}} ({{.Score}})</small></header>
-<h2>{{.Term}}</h2>
-<p><strong>{{.Translation}}</strong></p>
-{{if .Hint}}<p><small>Hint: {{.Hint}}</small></p>
-{{end}}{{if .Notes}}<p>{{template "lines" .Notes}}</p>
-{{end}}</article>
+{{template "cardBody" .}}</article>
 {{end}}{{if .Stop}}<p><a role="button" href="{{.ActionURL}}" style="display:block">Next</a></p>
 {{else if .Items}}<article>
 <form method="POST" action="{{.ActionURL}}" autocomplete="off">
 <input type="hidden" name="mode" value="{{.Mode}}">
 {{if eq .Mode "spelling"}}{{template "spelling" .}}{{else}}{{range .Items}}<input type="hidden" name="review_id" value="{{.ReviewID}}">
-<h2>{{.Prompt}}</h2>
-{{template "hint" .}}{{if eq $.Mode "flashcard"}}<div class="grid">
-<button type="submit" name="action" value="remember">Remember</button>
-<button type="submit" name="action" value="forgot" class="secondary">Don&#39;t remember</button>
+{{if .Card}}{{template "cardBody" .Card}}<div class="grid">
+<button type="submit" name="action" value="remember">Remembered</button>
+<button type="submit" name="action" value="forgot" class="secondary">Didn&#39;t remember</button>
 </div>
-{{else}}{{if $.Syllables}}{{template "syllables" $.Syllables}}{{else}}<input type="text" name="answer_{{.ReviewID}}" value="{{.Answer}}" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus aria-label="Translation">
+{{else if eq $.Mode "flashcard"}}<h2>{{.Prompt}}</h2>
+<button type="submit" formmethod="get" name="show" value="{{.ReviewID}}">Show</button>
+{{else}}<h2>{{.Prompt}}</h2>
+{{template "hint" .}}{{if $.Syllables}}{{template "syllables" $.Syllables}}{{else}}<input type="text" name="answer_{{.ReviewID}}" value="{{.Answer}}" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus aria-label="Translation">
 {{end}}<button type="submit" name="action" value="check">Check</button>
 <div class="grid">
 <button type="submit" name="action" value="skip" class="secondary">Don&#39;t know</button>
@@ -225,10 +233,6 @@ func reviewModeLabel(mode *domain.VocabularyReviewMode) string {
 
 func reviewVerdict(mode domain.VocabularyReviewMode, score int) string {
 	switch {
-	case mode == domain.ReviewModeFlashcard && score == domain.FlashcardRememberScore:
-		return "Remembered"
-	case mode == domain.ReviewModeFlashcard:
-		return "Didn't remember"
 	case score == domain.AnswerExact:
 		return "Right"
 	case score == domain.AnswerCase:
@@ -253,7 +257,8 @@ func ReviewWebHandler(c *gin.Context) {
 }
 
 // RecordReviewWebHandler handles POST /web/learning/:id/review: checks the posted answers,
-// records score and mode on the posted reviews, then 303 back with ?last=.
+// records score and mode on the posted reviews, then 303 back with ?last= and what was answered
+// wrong. A flashcard, whose card has just been read, goes back without results.
 func RecordReviewWebHandler(c *gin.Context) {
 	db, plan, ok := loadPlanParam(c)
 	if !ok {
@@ -287,11 +292,19 @@ func RecordReviewWebHandler(c *gin.Context) {
 		return
 	}
 
-	last := make([]string, len(ids))
-	for i, id := range ids {
-		last[i] = strconv.FormatInt(id, 10)
+	if results[0].Mode == domain.ReviewModeFlashcard {
+		c.Redirect(http.StatusSeeOther, reviewURL(plan.ID))
+		return
 	}
-	c.Redirect(http.StatusSeeOther, reviewURL(plan.ID)+"?last="+strings.Join(last, ","))
+	last := make([]string, len(ids))
+	answers := ""
+	for i, r := range reviews {
+		last[i] = strconv.FormatInt(r.ID, 10)
+		if score := results[i].Score; score < domain.AnswerExact && score != domain.AnswerEmpty {
+			answers += "&" + answerField(r.ID) + "=" + url.QueryEscape(answerText(r, results[i].Mode, form))
+		}
+	}
+	c.Redirect(http.StatusSeeOther, reviewURL(plan.ID)+"?last="+strings.Join(last, ",")+answers)
 }
 
 // parseReviewIDs reads 1 to spellingListSize distinct review ids.
@@ -375,24 +388,47 @@ func checkReview(r domain.VocabularyReview, mode domain.VocabularyReviewMode, fo
 	}
 }
 
-func checkSyllableAnswer(r domain.VocabularyReview, form url.Values) (int, error) {
+// answerText is what was answered, as «Your answer» shows it.
+func answerText(r domain.VocabularyReview, mode domain.VocabularyReviewMode, form url.Values) string {
+	if mode != domain.ReviewModeSyllables {
+		return strings.TrimSpace(form.Get(answerField(r.ID)))
+	}
 	task, err := domain.NewSyllableTask(r.Term, r.Syllables)
 	if err != nil {
-		return 0, err
+		return ""
 	}
+	answer, err := parseSyllableAnswer(form)
+	if err != nil {
+		return ""
+	}
+	return task.Text(answer)
+}
 
+func parseSyllableAnswer(form url.Values) (domain.SyllableAnswer, error) {
 	answer := domain.SyllableAnswer{Article: form.Get("article")}
 	if raw := form.Get("picked"); raw != "" {
 		for _, part := range strings.Split(raw, ",") {
 			index, err := strconv.Atoi(part)
 			if err != nil {
-				return 0, fmt.Errorf("Unknown syllable.")
+				return answer, fmt.Errorf("Unknown syllable.")
 			}
 			answer.Picked = append(answer.Picked, index)
 		}
 	}
 	if position, err := strconv.Atoi(form.Get("stress")); err == nil {
 		answer.Stress = &position
+	}
+	return answer, nil
+}
+
+func checkSyllableAnswer(r domain.VocabularyReview, form url.Values) (int, error) {
+	task, err := domain.NewSyllableTask(r.Term, r.Syllables)
+	if err != nil {
+		return 0, err
+	}
+	answer, err := parseSyllableAnswer(form)
+	if err != nil {
+		return 0, err
 	}
 
 	switch {
@@ -508,6 +544,9 @@ func renderReviewPage(c *gin.Context, db gateways.DB, plan *domain.LearningPlan,
 			if mode != domain.ReviewModeFlashcard {
 				item.Hint = deref(r.Hint)
 				item.HintOpen = item.Hint != "" && hintOpen(form, r.ID)
+			} else if form.Get("show") == strconv.FormatInt(r.ID, 10) {
+				card := newWordCard(r)
+				item.Card = &card
 			}
 			data.Items = append(data.Items, item)
 		}
@@ -541,9 +580,18 @@ func newSyllablesView(r domain.VocabularyReview, form url.Values) *syllablesView
 	return view
 }
 
+// newWordCard is the card of a review's word, without a result.
+func newWordCard(r domain.VocabularyReview) wordCard {
+	card := wordCard{Term: r.Term, Translation: r.Translation, Hint: deref(r.Hint)}
+	if r.Notes != nil {
+		card.Notes = splitLines(*r.Notes)
+	}
+	return card
+}
+
 // addLastResults adds the plan's reviews of ?last= in their order: a line for each, except that a
-// review the page stops on (every flashcard, a score of 1 or 2) gets a word card. A spelling list
-// always stops, with lines for all its words and cards for the missed ones.
+// score of 1 or 2 stops the page on a word card. A spelling list always stops, with lines for all
+// its words and cards for the missed ones. Flashcards have no results.
 func addLastResults(c *gin.Context, db gateways.DB, plan *domain.LearningPlan, data *reviewPageData) error {
 	ids, ok := parseReviewIDs(strings.Split(c.Query("last"), ","))
 	if !ok {
@@ -560,22 +608,27 @@ func addLastResults(c *gin.Context, db gateways.DB, plan *domain.LearningPlan, d
 	})
 
 	for _, r := range reviews {
-		if r.Mode == nil || !slices.Contains(domain.PlannedReviewModes, *r.Mode) {
+		if r.Mode == nil || *r.Mode == domain.ReviewModeFlashcard || !slices.Contains(domain.PlannedReviewModes, *r.Mode) {
 			continue
 		}
 		mode, score := *r.Mode, *r.Score
 		verdict := reviewVerdict(mode, score)
 		missed := score <= domain.AnswerEmpty
-		if missed || mode == domain.ReviewModeFlashcard {
-			card := wordCard{Term: r.Term, Translation: r.Translation, Hint: deref(r.Hint), Verdict: verdict, Score: score}
-			if r.Notes != nil {
-				card.Notes = splitLines(*r.Notes)
+		answer := ""
+		if score < domain.AnswerExact && score != domain.AnswerEmpty {
+			answer = c.Query(answerField(r.ID))
+		}
+		if missed {
+			card := newWordCard(r)
+			card.Verdict, card.Score = verdict, score
+			if mode != domain.ReviewModeSpelling { // there the line has it
+				card.Answer = answer
 			}
 			data.Cards = append(data.Cards, card)
 			data.Stop = true
 		}
-		if mode == domain.ReviewModeSpelling || (!missed && mode != domain.ReviewModeFlashcard) {
-			line := resultLine{Prompt: r.Term, Expected: r.Translation, Verdict: verdict, Score: score}
+		if mode == domain.ReviewModeSpelling || !missed {
+			line := resultLine{Prompt: r.Term, Expected: r.Translation, Answer: answer, Verdict: verdict, Score: score}
 			if mode != domain.ReviewModeWriteTranslation {
 				line.Prompt, line.Expected = r.Translation, r.Term
 			}

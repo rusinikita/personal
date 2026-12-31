@@ -25,7 +25,7 @@ Each entry has a score and exactly one of:
 Both move the word's mastery. Score a word from a photo as the web does, against the term with its article:
 - 5: same as the term (any one of its forms, e.g. η μητέρα or η μαμά)
 - 4: differs only in letter case
-- 3: right letters but the accent or the article wrong or missing; or one typo in a word of 4+ letters
+- 3: right letters but the accent or the article wrong or missing; right by ear but spelled with another letter of the same sound (η/ι/υ/ει/οι, ο/ω, ε/αι); or one typo in a word of 4+ letters
 - 2: left empty
 - 1: anything else`,
 }
