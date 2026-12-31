@@ -6,7 +6,7 @@ Structured tracking of long-running study. First two plans: learning Greek (voca
 
 The work runs in a weekly cycle:
 
-1. **Plan**: the agent reads the week's answers, review results and mastery, then creates the exercises for the next week fills the cards of the words it is about to plan (hint, breakdown, syllables), and plans word reviews by day with a mode for each, from first contact to repetition.
+1. **Plan**: the agent reads the week's answers, review results and mastery, then creates the exercises for the next week, fills the cards of the words it is about to plan (hint, breakdown in notes, syllables), and plans word reviews by day with a mode for each, from first contact to repetition.
 2. **Do**: each day the user does the exercises due that day in chat with the agent, and reviews the words due that day on the web with one button; the words to write in Greek can be written on paper instead, sending a photo to the chat.
 3. **Analyze**: at the end of the week the agent checks the answers, gives each a score and a note, and the cycle starts again. A word used in an exercise counts as partly repeated, and a skill built on another shows that one still holds. The agent weighs this when planning, the system does not model it.
 
@@ -15,7 +15,7 @@ Entities:
 - **Learning plan**: the course or track being followed, e.g. "Greek A1", with a status.
 - **Skill**: a topic inside a plan, e.g. "present tense", "pods & deployments".
 - **Learning exercise**: one exercise from creation to review. Created ahead with its full text, its optional kind and the day it is planned for. It then gets the user's answer, and later the agent's score (1-5) and note. A task with several sentences is one entry with one score. Kind is free text, e.g. "put into the correct form", "choose the ending", "translate RU→EL", "kubectl". Reviewing a skill means planning another exercise for it, so skills have no dates of their own.
-- **Vocabulary word**: a term with its translation, and a card the agent fills before the word is practiced: a hint phrase, a breakdown of the word, and the ordered set of syllables for the `syllables` mode.
+- **Vocabulary word**: a term with its translation, and a card the agent fills before the word is practiced: a hint phrase, a breakdown of the word in the notes, and the ordered set of syllables for the `syllables` mode.
 - **Vocabulary review**: one check of a word with a score 1-5, the same scale as exercises. It is either planned on a day with a mode and done on the web or on paper, or logged by the agent after the fact when the word showed up in an exercise answer. A done review keeps its mode; what the user typed or assembled is not stored. Reviews are never overwritten, so they form the word's full history. A review without a score is pending.
 
 **Review modes.** The agent sets the mode of every review when planning it; the user never picks one. Due reviews form one queue per plan, opened by a single «Learn words» button: earliest first, one review per page, then the `spelling` ones at the end, up to 10 words on one page.
@@ -34,9 +34,9 @@ Fill-the-gap practice is not a review mode: the agent writes it as a learning ex
 
 **Writing on paper.** The user reads the list from the `spelling` page, leaves it without submitting and sends the photo to the chat. The agent matches it with the pending `spelling` reviews and scores them, after which they are gone from the page. The list is last in the queue, so leaving it blocks nothing.
 
-**Word card.** Term, translation, hint, breakdown and a «Next» button. The page stops on it after every `flashcard` answer, and after a score of 1 or 2 in the other web modes, so a word the user doesn't know is studied instead of skipped. After a score of 3-5 the next review opens right away, with the result of the previous one (expected answer and score) on top. After a `spelling` list the page shows the results of all its words, with the word card for scores 1 and 2, and «Next». Hint and breakdown are left out when empty.
+**Word card.** Term, translation, hint, notes and a «Next» button. The page stops on it after every `flashcard` answer, and after a score of 1 or 2 in the other web modes, so a word the user doesn't know is studied instead of skipped. After a score of 3-5 the next review opens right away, with the result of the previous one (expected answer and score) on top. After a `spelling` list the page shows the results of all its words, with the word card for scores 1 and 2, and «Next». Hint and notes are left out when empty. Notes hold the breakdown of the word (root, ending, related words) under the line with the set the word came from; the agent picks new words by that line, so it stays when the breakdown is added.
 
-**Hint.** A phrase that helps recall the word without containing the term or its translation. Every mode except `flashcard` has a «Hint» button for a word that has one; an answer given with the hint open scores at most 3.
+**Hint.** A phrase that helps recall the word without containing the term or its translation. It is a field of its own because it is shown before the answer, while notes can give the answer away. Every mode except `flashcard` has a «Hint» button for a word that has one; an answer given with the hint open scores at most 3.
 
 **Syllables.** Each word stores the exact set to show, in display order. The default the agent follows is the word's own syllables plus 4 extra ones (similar in sound or from other words), sorted alphabetically. The agent decides per word: a short word can be split into letter pairs or letters, a phrase into words, or the set can hold whole variants to pick one from.
 
@@ -162,7 +162,6 @@ erDiagram
         varchar translation
         text notes "nullable"
         text hint "nullable, phrase without the term or translation"
-        text breakdown "nullable, what the word is made of"
         text_array syllables "nullable, set to show in display order"
         timestamp created_at
         timestamp updated_at
@@ -270,7 +269,6 @@ CREATE TABLE IF NOT EXISTS vocabulary_reviews (
 
 -- word card, filled by the agent before the word is practiced
 ALTER TABLE vocabulary ADD COLUMN IF NOT EXISTS hint TEXT;
-ALTER TABLE vocabulary ADD COLUMN IF NOT EXISTS breakdown TEXT;
 ALTER TABLE vocabulary ADD COLUMN IF NOT EXISTS syllables TEXT[]; -- shown set in display order
 
 -- planned or done mode; NULL only on reviews created before modes.
@@ -407,7 +405,6 @@ type VocabularyWord struct {
     Translation    string    `json:"translation" db:"translation"`
     Notes          *string   `json:"notes,omitempty" db:"notes"`
     Hint           *string   `json:"hint,omitempty" db:"hint" jsonschema:"Phrase that helps recall the word, without the term or its translation"`
-    Breakdown      *string   `json:"breakdown,omitempty" db:"breakdown" jsonschema:"What the word is made of: root, ending, related words"`
     Syllables      []string  `json:"syllables,omitempty" db:"syllables" jsonschema:"Set shown in the syllables mode, in display order"`
     CreatedAt      time.Time `json:"created_at" db:"created_at"`
     UpdatedAt      time.Time `json:"updated_at" db:"updated_at"`
@@ -435,7 +432,6 @@ type VocabularyReview struct {
     Translation string  `json:"translation" db:"translation"`
     Notes       *string  `json:"notes,omitempty" db:"notes"`
     Hint        *string  `json:"-" db:"hint"`
-    Breakdown   *string  `json:"-" db:"breakdown"`
     Syllables   []string `json:"-" db:"syllables"`
 }
 
@@ -565,7 +561,7 @@ CountVocabulary(ctx context.Context, filter domain.VocabularyFilter) (int, error
 SearchVocabulary(ctx context.Context, filter domain.VocabularySearchFilter) ([]domain.VocabularyWord, error) // one query, same read-only fields and Scores as ListVocabulary
 FindVocabularyTerms(ctx context.Context, planID int64, userID int64, terms []string) ([]string, error) // case-insensitive; returns terms already in the plan
 CountDueVocabularyReviews(ctx context.Context, userID int64, planIDs []int64, dueAt time.Time) (map[int64]int, error) // per plan
-UpdateVocabulary(ctx context.Context, words []domain.VocabularyWord) error // one transaction; term, translation, notes, skill, hint, breakdown, syllables
+UpdateVocabulary(ctx context.Context, words []domain.VocabularyWord) error // one transaction; term, translation, notes, skill, hint, syllables
 DeleteVocabulary(ctx context.Context, wordID int64, userID int64) error // its reviews go with it
 
 // Vocabulary reviews
@@ -616,19 +612,19 @@ Deletes one exercise by id in any state, returning what was deleted.
 Exercises with full text and skill names, for a `skill_id` or a `learning_plan_id`, exactly one of them. Optional `states` and `due_only` (planned day has come). Newest planned day first, or earliest first when `states` is only `planned`. Paginated via `limit` (default 20) and `offset`. Used both to give today's exercises in chat and for the weekly analysis.
 
 ### add_vocabulary
-Adds 1-50 words to a plan: term, translation, optional notes, skill (must belong to the plan), hint, breakdown and syllables (validated as in `fill_vocabulary_cards`). A new word has 0% mastery and no reviews. All or nothing: a term already in the plan or repeated in the call fails the whole call, and the error lists those terms.
+Adds 1-50 words to a plan: term, translation, optional notes, skill (must belong to the plan), hint and syllables (validated as in `fill_vocabulary_cards`). A new word has 0% mastery and no reviews. All or nothing: a term already in the plan or repeated in the call fails the whole call, and the error lists those terms.
 
 ### edit_vocabulary
-Partial update of term, translation, notes, skill, hint, breakdown and syllables. `notes: ""`, `hint: ""`, `breakdown: ""`, `syllables: []` and `skill_id: 0` clear those fields. A new term that the word's syllables no longer assemble into fails, unless the call also changes or clears the syllables. Reviews are untouched.
+Partial update of term, translation, notes, skill, hint and syllables. `notes: ""`, `hint: ""`, `syllables: []` and `skill_id: 0` clear those fields. A new term that the word's syllables no longer assemble into fails, unless the call also changes or clears the syllables. Reviews are untouched.
 
 ### fill_vocabulary_cards
-Fills the cards of 1-50 words before they are planned: entries of `word_id` with any of `hint`, `breakdown` and `syllables`; only provided fields change. Syllables are 2-20 non-empty items in display order, and the word must be possible to assemble from them. The description tells the agent the default set (own syllables plus 4 extra, alphabetical) and when to deviate from it. An entry with no fields, a repeated word, or an unknown or another user's word fails. All or nothing.
+Fills the cards of 1-50 words before they are planned: entries of `word_id` with any of `hint`, `notes` and `syllables`; only provided fields change, and `notes` replaces the whole text, so the description tells the agent to keep the set line. Syllables are 2-20 non-empty items in display order, and the word must be possible to assemble from them. The description tells the agent the default set (own syllables plus 4 extra, alphabetical) and when to deviate from it. An entry with no fields, a repeated word, or an unknown or another user's word fails. All or nothing.
 
 ### delete_vocabulary
 Deletes one word by id together with its reviews, returning what was deleted.
 
 ### list_vocabulary
-Words of a plan with their card (hint, breakdown, syllables), mastery, uncertainty, debuff, effective mastery and computed review fields (scored review count, last review and its score, next planned day), least recently reviewed first, never reviewed on top. Optional `max_mastery` on effective mastery (e.g. 79 for words not mastered or slipping) and `unscheduled` (no pending review). Paginated via `limit` (default 50) and `offset`. With `max_mastery` the action loads all words of the plan in one query, filters by mastery, then pages, since mastery is not in SQL.
+Words of a plan with notes, hint, syllables, mastery, uncertainty, debuff, effective mastery and computed review fields (scored review count, last review and its score, next planned day), least recently reviewed first, never reviewed on top. Optional `max_mastery` on effective mastery (e.g. 79 for words not mastered or slipping) and `unscheduled` (no pending review). Paginated via `limit` (default 50) and `offset`. With `max_mastery` the action loads all words of the plan in one query, filters by mastery, then pages, since mastery is not in SQL.
 
 ### search_vocabulary
 Finds words by 1-5 `query_variants` in term, translation and notes, optionally inside one plan. Standard text search ranking. Returns the same mastery and computed review fields as `list_vocabulary`.
@@ -679,10 +675,10 @@ Vocabulary of one plan: a form to add a word (term, translation, notes, skill dr
 Adds one word through the same validation and repository calls as `add_vocabulary`, then redirects `303` to `GET /web/learning/:id/vocabulary`. On a validation error, including a term already in the plan, re-renders the page with an inline error and the typed values, and creates nothing. 404 for a missing or foreign plan.
 
 ### GET /web/learning/:id/vocabulary/:word_id
-Edit page of one word: form with term, translation, notes, skill dropdown (with a «No skill» item), hint, breakdown and syllables (comma-separated, in display order), read-only mastery with its debuff and uncertainty, then the word's review history (planned day, mode, score, review date), newest first, and a delete button inside `<details>` to guard against a misclick. 404 for a missing or foreign plan, or a word outside the plan.
+Edit page of one word: form with term, translation, notes, skill dropdown (with a «No skill» item), hint and syllables (comma-separated, in display order), read-only mastery with its debuff and uncertainty, then the word's review history (planned day, mode, score, review date), newest first, and a delete button inside `<details>` to guard against a misclick. 404 for a missing or foreign plan, or a word outside the plan.
 
 ### POST /web/learning/:id/vocabulary/:word_id
-Saves the form through the same validation and repository calls as `edit_vocabulary`: empty notes, hint, breakdown, syllables and «No skill» clear those fields. Redirects `303` to `GET /web/learning/:id/vocabulary`. On a validation error re-renders the edit page with an inline error and changes nothing. 404 as on the edit page.
+Saves the form through the same validation and repository calls as `edit_vocabulary`: empty notes, hint, syllables and «No skill» clear those fields. Redirects `303` to `GET /web/learning/:id/vocabulary`. On a validation error re-renders the edit page with an inline error and changes nothing. 404 as on the edit page.
 
 ### POST /web/learning/:id/vocabulary/:word_id/delete
 Deletes the word and its reviews through the same repository call as `delete_vocabulary`, then redirects `303` to `GET /web/learning/:id/vocabulary`. 404 as on the edit page.
@@ -736,7 +732,7 @@ Deletes the word and its reviews through the same repository call as `delete_voc
 `tests/learning_vocabulary_test.go`:
 
 - `TestAddVocabulary`: new word has 0% mastery and no reviews; several words in one call; term already in the plan or repeated in the call, any case, adds nothing and lists the terms; same term in another plan succeeds; skill of another plan fails; with a card; syllables that don't assemble into the term add nothing; empty term or translation fails; 0 or more than 50 words fails; another user's plan fails
-- `TestEditVocabulary`: each field alone; `notes: ""`, `hint: ""`, `breakdown: ""`, `syllables: []` and `skill_id: 0` clear those fields; reviews unchanged; a new term the syllables don't assemble into fails, and succeeds with new syllables in the same call; no fields fails; duplicate term fails; skill of another plan fails; another user's word fails
+- `TestEditVocabulary`: each field alone; `notes: ""`, `hint: ""`, `syllables: []` and `skill_id: 0` clear those fields; reviews unchanged; a new term the syllables don't assemble into fails, and succeeds with new syllables in the same call; no fields fails; duplicate term fails; skill of another plan fails; another user's word fails
 - `TestFillVocabularyCards`: several words in one call; only provided fields change; syllable order kept; sets accepted for the first form of several (`η μητέρα, η μαμά`; `χοντρός, -ή, -ό`; `ο / η ηθοποιός`), letter pairs, single letters, words of a phrase, whole variants; a set missing a syllable or using one twice, 1 or more than 20 items, an entry with no fields, a repeated word, an unknown or another user's word, 0 or more than 50 entries change nothing in the whole call
 - `TestDeleteVocabulary`: word and its reviews deleted and returned; unknown id fails; another user's word fails
 - `TestListVocabulary`: never reviewed first, then least recently reviewed; mastery, scored review count, last score and next planned day computed from reviews; `max_mastery` filter; `unscheduled` filter; limit and offset; other user's words not returned
@@ -757,17 +753,17 @@ Deletes the word and its reviews through the same repository call as `delete_voc
 - `TestLearningWeb_PlanPage`: skills table with mastery as `80% (−20%)` and uncertainty, and rows linking to skill history; vocabulary and exercises links always shown; exercise tiles; plan with words shows word tiles with mastered count and average mastery; with due reviews one «Learn words» button with their count; no button when nothing is due; plan without words shows no word tiles; missing or foreign plan 404s
 - `TestLearningWeb_ExerciseHistory`: planned section shows exercises without an answer, earliest first, with full content, kind and planned day, «Missed» for a past day and «Today» for today, and not in the history; history shows answered exercises of all its skills, newest first, with full content, answer, note, kind and score; unreviewed one shows «Not reviewed»; `?skill_id=N` filters both sections to one skill; 21 history entries split into two pages while the planned section stays on every page; another plan's and another user's entries not shown; empty state of each section; skill outside the plan and missing or foreign plan 404
 - `TestLearningWeb_ReviewQueue`: earliest due review first, each in its planned mode, with the number left; `spelling` reviews only after all the others; future and done reviews hidden; a word with two due reviews comes twice; a pending review without a mode shown as `flashcard` for a never scored word, otherwise as `write_translation`; empty state when nothing is due
-- `TestLearningWeb_ReviewFlashcard`: translation, hint and breakdown not on the page before the answer; «Remember» stores 5, «Don't remember» 2, with mode `flashcard`; the redirect page shows the word card with «Next» and no next review
+- `TestLearningWeb_ReviewFlashcard`: translation, hint and notes not on the page before the answer; «Remember» stores 5, «Don't remember» 2, with mode `flashcard`; the redirect page shows the word card with «Next» and no next review
 - `TestLearningWeb_ReviewWrite`: exact answer 5; other case 4; ё as е 4; one typo 3; one typo in a 3-letter word 1; «Don't know» 2; wrong 1; any variant of `a, b` accepted; text in parentheses optional; typed text not stored
 - `TestLearningWeb_ReviewSpelling`: 11 due words split into lists of 10 and 1; translations shown, terms not; exact with article 5; other case 4; accent wrong or missing 3; article wrong or missing 3; both 3; one typo 3; typo plus wrong article 1; any form of `η μητέρα, η μαμά` accepted, `-ή` alone not; either article for `ο / η`; empty input 2; every input empty re-renders with an error and records nothing; one submit records the whole list; the results page shows every word, with cards for scores 1 and 2; a word scored through `log_vocabulary_reviews` is gone from the list
 - `TestLearningWeb_ReviewSyllables`: syllables in stored order without accents; all right 5; wrong article, wrong stress or both 3; «Don't know» 2; wrong word 1; repeated syllables interchangeable; either article accepted for `ο / η`; no article asked for a term without one; no stress asked for a term without an accent, a phrase and a whole variant; missing article or stress re-renders with an error and records nothing; a cleared set falls back to `write_translation`
 - `TestLearningWeb_ReviewHint`: button only for a word with a hint; `?hint=ID` shows it; right answer with the hint 3, wrong 1; in a `spelling` list only the hinted word is capped, and typed answers are kept when a hint is opened; `?hint=` of another review ignored
-- `TestLearningWeb_ReviewWordCard`: after scores 1 and 2 the card with hint and breakdown and no next review; after 3-5 the result line with the next review; empty hint and breakdown left out; `?last=` of another plan's or user's review ignored
+- `TestLearningWeb_ReviewWordCard`: after scores 1 and 2 the card with hint and notes and no next review; after 3-5 the result line with the next review; empty hint and notes left out; `?last=` of another plan's or user's review ignored
 - `TestLearningWeb_ReviewErrors`: a review with a score or not due yet re-renders with an error and changes nothing; review of a word outside the plan, foreign review and foreign plan 404, recording nothing; old `/review/:mode` URLs 404
 - `TestLearningWeb_VocabularyList`: newest first; 51 words split into two pages; mastery as `80% (−20%)`, uncertainty, last score and next review shown; rows link to edit pages; another plan's words not shown; empty state; missing or foreign plan 404s
 - `TestLearningWeb_VocabularySearch`: two comma-separated phrases match term, translation or notes, ignoring case, ranked by match count; another plan's words not found; more than 5 phrases shows an error
 - `TestLearningWeb_VocabularyAdd`: word saved with 0% mastery and no reviews, redirect `303`; with a skill; empty term or translation and a duplicate term re-render with an error and the typed values, creating nothing; skill of another plan fails; foreign plan 404s
-- `TestLearningWeb_VocabularyEdit`: page shows the word's values, mastery and review history, newest first; saving changes the fields, keeps reviews, redirects `303`; empty notes, hint, breakdown, syllables and «No skill» clear those fields; syllables that don't assemble into the term, empty term and duplicate term re-render with an error, changing nothing; word outside the plan and foreign word 404
+- `TestLearningWeb_VocabularyEdit`: page shows the word's values, mastery and review history, newest first; saving changes the fields, keeps reviews, redirects `303`; empty notes, hint, syllables and «No skill» clear those fields; syllables that don't assemble into the term, empty term and duplicate term re-render with an error, changing nothing; word outside the plan and foreign word 404
 - `TestLearningWeb_VocabularyDelete`: word and its reviews deleted, redirect `303`; word outside the plan and foreign word 404, deleting nothing
 
 ## Follow-ups after implementation
@@ -777,14 +773,14 @@ Deletes the word and its reviews through the same repository call as `delete_voc
   - Document «Греческий A1 — инструкция»:
     - Doing exercises: at the start of each session the agent looks at fresh review results and corrects the planned modes of failed words; it scores the due `spelling` words from a photo when the user wrote them on paper; the reminder about words points to «Learn words»
     - Planning the week: the agent chooses a mode for every review by the ladder `flashcard` → `write_translation` → `syllables` → `spelling` (score 4-5 one step up, 3 the same step, 1-2 one step back); a new word gets the whole ladder on days 0, +1, +3, +7; words already in progress start from the step their history shows
-    - New section on word cards: fill the card before planning a word, what makes a good hint and breakdown, how to choose the syllable set and when to use letter pairs, letters or whole variants
+    - New section on word cards: fill the card before planning a word, what makes a good hint, how to add the breakdown to notes without losing the set line, how to choose the syllable set and when to use letter pairs, letters or whole variants
     - Creating exercises: words added on the way get a card and planned modes like any other word
   - Document «Греческий A1 — план»: the part on introducing words mentions cards and the ladder instead of plain repetitions
   - `transport/mcp/instructions.md`, Learning: new tool, planned modes, and word reviews are no longer only web flashcards, since `spelling` can be done on paper and scored in chat
 
 ## Changelog
 
-- **31-12-26** — «Learn words»: the agent plans the mode of every review and the user opens one queue; new mode `syllables`; `flashcard` becomes the first contact with a word, with two buttons; `write_term` renamed to `spelling`, shows up to 10 words at once and can be done on paper, scored by the agent; pairs retired, their history kept; word card (hint, breakdown, syllables) filled by the agent, shown after `flashcard` and after a miss; hint button caps the score at 3 (Overview, ERD, C4, DDL, Domain Models, Repository, vocabulary and review MCP tools with new `fill_vocabulary_cards`, plan, review and word pages, Configuration, E2E Tests, Follow-ups)
+- **31-12-26** — «Learn words»: the agent plans the mode of every review and the user opens one queue; new mode `syllables`; `flashcard` becomes the first contact with a word, with two buttons; `write_term` renamed to `spelling`, shows up to 10 words at once and can be done on paper, scored by the agent; pairs retired, their history kept; word card (new `hint` and `syllables`, breakdown in notes) filled by the agent, shown after `flashcard` and after a miss; hint button caps the score at 3 (Overview, ERD, C4, DDL, Domain Models, Repository, vocabulary and review MCP tools with new `fill_vocabulary_cards`, plan, review and word pages, Configuration, E2E Tests, Follow-ups)
 - **19-12-26** — achievements removed: Overview no longer mentions them (Overview)
 - **18-11-26** — pairs: an inline script disables a picked translation in the other dropdowns and marks it «✓ », the only client-side JS of the subdomain (`GET /web/learning/:id/review/:mode`, E2E Tests)
 - **18-11-26** — Greek accents are checked: right letters with a missing, extra or misplaced accent score 3, not 4 (Answer check, Configuration, E2E Tests)
