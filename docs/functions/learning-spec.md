@@ -771,10 +771,18 @@ Deletes the word and its reviews through the same repository call as `delete_voc
 ## Follow-ups after implementation
 
 - Write a database document with the weekly ritual: what the agent reads, how it picks exercises and words, how scores are assigned
+- Update the instructions the agent works by, once the new modes are deployed:
+  - Document «Греческий A1 — инструкция»:
+    - Doing exercises: at the start of each session the agent looks at fresh review results and corrects the planned modes of failed words; it gives the due handwriting list and scores it from the photo; the reminder about words points to «Learn words»
+    - Planning the week: the agent chooses a mode for every review by the ladder `intro` → `write_translation` → `syllables` → `handwriting` (score 4-5 one step up, 3 the same step, 1-2 one step back); a new word gets the whole ladder on days 0, +1, +3, +7; words already in progress start from the step their history shows
+    - New section on word cards: fill the card before planning a word, what makes a good hint and breakdown, how to choose the syllable set and when to use letter pairs, letters or whole variants
+    - Creating exercises: words added on the way get a card and planned modes like any other word
+  - Document «Греческий A1 — план»: the part on introducing words mentions cards and the ladder instead of plain repetitions
+  - `transport/mcp/instructions.md`, Learning: new tool, planned modes, and word reviews are no longer only web flashcards, since handwriting is done in chat
 
 ## Changelog
 
-- **31-12-26** — «Learn words»: the agent plans the mode of every review and the user opens one queue; new modes `intro`, `syllables`, `handwriting`; flashcards, pairs and typing the term retired, their history kept; word card (hint, breakdown, syllables) filled by the agent, shown after `intro` and after a miss; hint button caps the score at 3 (Overview, ERD, C4, DDL, Domain Models, Repository, vocabulary and review MCP tools with new `fill_vocabulary_cards`, plan, review and word pages, Configuration, E2E Tests)
+- **31-12-26** — «Learn words»: the agent plans the mode of every review and the user opens one queue; new modes `intro`, `syllables`, `handwriting`; flashcards, pairs and typing the term retired, their history kept; word card (hint, breakdown, syllables) filled by the agent, shown after `intro` and after a miss; hint button caps the score at 3 (Overview, ERD, C4, DDL, Domain Models, Repository, vocabulary and review MCP tools with new `fill_vocabulary_cards`, plan, review and word pages, Configuration, E2E Tests, Follow-ups)
 - **19-12-26** — achievements removed: Overview no longer mentions them (Overview)
 - **18-11-26** — pairs: an inline script disables a picked translation in the other dropdowns and marks it «✓ », the only client-side JS of the subdomain (`GET /web/learning/:id/review/:mode`, E2E Tests)
 - **18-11-26** — Greek accents are checked: right letters with a missing, extra or misplaced accent score 3, not 4 (Answer check, Configuration, E2E Tests)
