@@ -74,11 +74,11 @@ Apply to every subdomain. Feature documents do NOT repeat them — a document on
 
 `docs/backlog.md` holds ideas for future work that haven't started yet.
 
-The backlog is also the active steps of activity 70 «Еженедельное планирование» in the personal MCP (`get_step_list(activity_id=70)`): fixes and changes to this app are often recorded there instead of in the file. When the user refers to a backlog item or «the next step» not found in `docs/backlog.md`, look there. Such a step goes through Stage 1 like a file item; it is closed in the MCP by the user's workflow, not removed from the file.
+The backlog is also the active steps of activity 70 «Еженедельное планирование» in the personal MCP (`get_step_list(activity_id=70)`): fixes and changes to this app are often recorded there instead of in the file. When the user refers to a backlog item or «the next step» not found in `docs/backlog.md`, look there. Such a step goes through Stage 0 and Stage 1 like a file item; it is closed in the MCP by the user's workflow, not removed from the file.
 
 - Each item is headed by the date it was added (`DD-MM-YY`) followed by a short title, not a sequence number — this way removing a finished item never forces renumbering the rest
 - Each item includes a short description, a **Why:** rationale, and, when useful, a **Use cases:** list and a **Depends on:** line referencing other items by date + title
-- Per the AI-Driven Development Convention, a backlog item MUST be turned into a feature document (`docs/functions/{subdomain}-spec.md`) and go through Stage 1 approval before implementation starts
+- Per the AI-Driven Development Convention, a backlog item MUST be turned into a feature document (`docs/functions/{subdomain}-spec.md`) and go through Stage 0 and Stage 1 approval before implementation starts
 - When a backlog item's implementation is complete, remove it from `docs/backlog.md`
 
 ## Feature Document Convention
@@ -175,9 +175,31 @@ Last section of the document. Agent should add one entry for every change reques
 
 In each development session, the AI agent MUST follow these instructions. NO EXCEPTIONS.
 
+### Stage 0: Task Statement
+
+Before the feature document is touched, the agent and the user work out the wording of the task together, until it is clear without extra context.
+
+**What agent MUST do:**
+- Read the request, its source (backlog item, MCP step, notes), the current feature document and the related code
+- Write a task statement in chat, in the user's language, and iterate on it with the user
+- Keep it short: what changes and why, not how the code is written
+
+**Task statement includes:**
+- **Problem:** what doesn't work now or is missing, and for whom
+- **Key decisions:** the chosen behavior and approach, one line each; open questions are listed separately, each with a recommended answer
+- **Affected DB tables:** new and changed tables and columns, or "none"
+- **Affected API endpoints:** new, changed and removed HTTP routes, MCP tools and bot commands, or "none"
+
+**What agent MUST NOT do:**
+- NEVER write or edit any files, the feature document included
+- NEVER proceed to Stage 1 with open questions or without explicit user approval of the task statement
+
+**Stage 0 deliverable:** Task statement approved by the user. It is the input for Stage 1 and goes into the pull request description
+
 ### Stage 1: Planning and Working on Feature Document
 
 **What agent MUST do:**
+- Start only from a task statement approved in Stage 0, and keep the document consistent with it; if a key decision has to change, agree on it with the user first
 - Find existing or create NEW feature document in `docs/functions/` folder
 - Document name format: `docs/functions/{subdomain}-spec.md` (MUST include .md extension)
 - One document per subdomain (each subdomain document covers all related actions and handlers: HTTP, bot, MCP tool, worker)
